@@ -75,6 +75,12 @@
   .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--accent-bg);
           border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; }
   @keyframes s { to { transform: rotate(360deg); } }
+  .user { cursor: pointer; }
+  .user.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+  .pol { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; padding: 10px 14px;
+         background: #fff; border: 1px solid var(--line); border-radius: 8px; display: inline-block; }
+  .gate { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .gate .card h4 { margin: 0 0 4px; font-size: 14px; }
   .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 </style>
 </head>
@@ -89,6 +95,7 @@
   <button data-s="s3">3. DKG senaryoları</button>
   <button data-s="s4">4. Zincir</button>
   <button data-s="s5">5. Redaction</button>
+  <button data-s="s6">6. TPCH (politika)</button>
 </nav>
 <main>
 
@@ -165,6 +172,41 @@
   </div>
   <div id="rout" style="margin-top:14px"></div>
 </section>
+<section id="s6">
+  <h2>TPCH: politika + eşik (iki kapı)</h2>
+  <p class="lead">TPCH'de her kayıt iki hash taşır. <b>h1</b>: 5 otoritenin eşikli chameleon hash'i (3/5 onay).
+    <b>h2</b>: kayda özel geçici trapdoor'lu hash; bu trapdoor CP-ABE ile kaydın politikasına göre şifreli.
+    Redaction için <b>iki kapı da</b> açılmalı: kullanıcının öznitelikleri politikayı sağlamalı (h2) ve 3 otorite onaylamalı (h1).
+    Blok hash'i = H(h1, h2, pk_etd, C), redaction'da değişmez.</p>
+  <div id="tpstat"></div>
+  <h3 style="font-size:15px;margin:16px 0 8px">Kayıt politikası</h3>
+  <div class="pol" id="tppol">–</div>
+  <h3 style="font-size:15px;margin:16px 0 8px">Kullanıcı seç (Attribute Authority'den öznitelik anahtarı almış)</h3>
+  <div class="grid g3" id="tpusers"></div>
+  <div class="presets" style="margin-top:14px">
+    <button class="b" onclick="tpPreset(1)">Senaryo 1: Mehmet (politika dışı)</button>
+    <button class="b" onclick="tpPreset(2)">Senaryo 2: Ayşe + sadece 2 otorite</button>
+    <button class="b" onclick="tpPreset(3)">Senaryo 3: Ayşe + 1, 3, 5</button>
+    <button class="b" onclick="tpPreset(4)">Senaryo 4: Zeynep (KVK) + 1, 3, 5</button>
+  </div>
+  <div class="card">
+    <div class="form">
+      <span class="muted">Blok</span><select id="tpidx" style="padding:6px"></select>
+      <span class="muted">Yeni adres</span><input type="text" id="tpaddr" value="Ardicli Mah., Selcuklu">
+      <span class="muted">Gerekçe</span><input type="text" id="tpreason" value="Adres hatasi duzeltme">
+      <span class="muted">Sorulacak otoriteler</span><div class="row" id="tpauth"></div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="b pri" id="tpbtn" onclick="tpRedact()">Redaction iste</button>
+      <button class="b" onclick="tpReset()">Zinciri sıfırla</button>
+      <button class="b danger" onclick="tpTamper()">Yetkisiz değişiklik dene</button>
+    </div>
+  </div>
+  <div id="tpout" style="margin-top:14px"></div>
+  <h3 style="font-size:15px;margin:18px 0 8px">TPCH zinciri</h3>
+  <div id="tpmsg"></div>
+  <div id="tpchain" class="chain"></div>
+</section>
 </main>
 
 <script>
@@ -185,6 +227,7 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === b.dataset.s));
   if (b.dataset.s === "s2") loadKeys();
   if (b.dataset.s === "s4" || b.dataset.s === "s5") loadChain();
+  if (b.dataset.s === "s6") loadTpch();
 });
 
 // ---------- 1. Konsorsiyum ----------
@@ -208,7 +251,7 @@ async function loadStatus() {
   $("s1msg").innerHTML = !ST.board_up ? `<div class="callout bad">Servisler kapalı. Terminalde: <span class="mono">bash redactable/run_authorities.sh</span></div>`
     : up >= 3 ? `<div class="callout ${up === 5 ? "ok" : "warn"}">${up}/5 otorite açık. ${up === 5 ? "Hepsi hazır." : "En az 3 açık olduğu sürece redaction yapılabilir (kapalı otorite her redaction'da ~20 sn beklenir)."}</div>`
     : `<div class="callout bad">${up}/5 otorite açık. Eşik 3: redaction yapılamaz.</div>`;
-  renderAuthChecks();
+  renderAuthChecks(); renderTpAuth();
 }
 async function authAct(i, act) {
   try { await api(`/api/authority/${i}/${act}`, {}); } catch (e) { alertBox("s1msg", e.message); }
@@ -356,6 +399,111 @@ async function doRedact() {
     renderChain(d.chain, "rchain");
   } catch (e) { alertBox("rout", e.message); }
   $("rbtn").disabled = false;
+}
+
+// ---------- 6. TPCH ----------
+let TP = null, TPUID = "ayse.yilmaz";
+async function loadTpch() {
+  try { TP = await api("/api/tpch/status"); } catch (e) { alertBox("tpstat", e.message); return; }
+  if (!TP.available) { alertBox("tpstat", "TPCH kullanılamıyor: " + TP.error); return; }
+  $("tpstat").innerHTML = TP.aa_up ? "" : `<div class="callout bad">Attribute Authority (port 9100) kapalı.
+    Servisleri <span class="mono">bash redactable/run_tpch.sh</span> ile başlatın (otoriteleri de açar).</div>`;
+  $("tppol").innerHTML = esc(TP.policy).replace(/\b([A-Z_]{3,})\b/g, '<span class="pill p-acc">$1</span>');
+  renderUsers(); renderTpAuth();
+  if (TP.aa_up) loadTpChain();
+}
+function renderUsers() {
+  $("tpusers").innerHTML = TP.users.map(u => `
+    <div class="card user ${u.uid === TPUID ? "sel" : ""}" onclick="TPUID='${u.uid}';renderUsers()">
+      <div class="row" style="justify-content:space-between"><b>${esc(u.uid)}</b>
+        ${u.satisfies ? '<span class="pill p-ok">politikayı sağlar</span>' : '<span class="pill p-bad">politikayı sağlamaz</span>'}</div>
+      <div class="row" style="margin-top:8px">${u.attrs.map(a => `<span class="pill p-acc">${esc(a)}</span>`).join("")}</div>
+    </div>`).join("");
+}
+function renderTpAuth() {
+  const box = $("tpauth"); if (!ST) return;
+  const init = !box.children.length;
+  const checked = new Set([...box.querySelectorAll("input:checked")].map(x => +x.value));
+  box.innerHTML = ST.authorities.map(a => `<label class="chk ${a.up ? "" : "off"}" title="${esc(a.name)}">
+    <input type="checkbox" value="${a.id}" ${(init ? [1,3,5].includes(a.id) : checked.has(a.id)) ? "checked" : ""}>
+    ${a.id}${a.up ? "" : " (kapalı)"}</label>`).join("");
+}
+function tpRenderChain(c) {
+  $("tpmsg").innerHTML = `<div class="callout ${c.valid ? "ok" : "bad"}">${esc(c.message)}</div>`;
+  $("tpchain").innerHTML = c.blocks.map((b, k) => `
+    ${k ? '<div class="arrow">→</div>' : ""}
+    <div class="card blk ${b.valid ? (b.redactions.length ? "red" : "") : "bad"}">
+      <div class="row" style="justify-content:space-between"><b>Blok ${b.n}</b>
+        ${b.valid ? '<span class="pill p-ok">geçerli</span>' : '<span class="pill p-bad">GEÇERSİZ</span>'}</div>
+      <div style="margin:6px 0 8px"><div>${esc(b.data.business)}</div>
+        <div class="muted">${esc(b.data.license_id)} · ${esc(b.data.address)}</div>
+        <div class="muted">Oluşturan: ${esc(b.uid)}</div></div>
+      <div class="kv mono"><b>hash</b><span>${esc(b.hash)}</span><b>h1</b><span>${esc(b.h1)}</span>
+        <b>h2</b><span>${esc(b.h2)}</span><b>r1</b><span>${esc(b.r1)}</span><b>r2</b><span>${esc(b.r2)}</span></div>
+      ${b.redactions.map(r => `<div class="callout warn" style="margin:8px 0 0;font-size:13px">Redaction: ${esc(r.reason)}<br>
+        Değiştiren: ${esc(r.modifier)} · Onaylayan: [${r.approved_by.join(", ")}]</div>`).join("")}
+    </div>`).join("") || '<div class="muted">Zincir boş. "Zinciri sıfırla" ile kullanıcıları kaydet ve 2 örnek ruhsat ekle.</div>';
+  const sel = $("tpidx"), cur = sel.value;
+  sel.innerHTML = c.blocks.map(b => `<option value="${b.n}">Blok ${b.n}: ${esc(b.data.business)} (${esc(b.data.address)})</option>`).join("");
+  if (cur && c.blocks.length > +cur) sel.value = cur;
+}
+async function loadTpChain() { try { tpRenderChain(await api("/api/tpch/chain")); } catch (e) { alertBox("tpmsg", e.message); } }
+async function tpReset() {
+  $("tpmsg").innerHTML = '<div class="card"><span class="spin"></span> Kullanıcılar AA\'ya kaydoluyor, bloklar ekleniyor...</div>';
+  try { tpRenderChain(await api("/api/tpch/reset", {})); $("tpout").innerHTML = ""; } catch (e) { alertBox("tpmsg", e.message); }
+}
+async function tpTamper() {
+  try {
+    const c = await api("/api/tpch/tamper", {idx: 0, address: "SAHTE ADRES"}); tpRenderChain(c);
+    $("tpmsg").innerHTML = `<div class="callout bad"><b>${esc(c.message)}</b>. Anahtarsız değişiklik yakalandı. (Kaydedilmedi; zincir yeniden yüklenince düzelir.)</div>`;
+  } catch (e) { alertBox("tpmsg", e.message); }
+}
+function tpPreset(n) {
+  TPUID = n === 1 ? "mehmet.kaya" : n === 4 ? "zeynep.demir" : "ayse.yilmaz"; renderUsers();
+  $("tpidx").value = "0"; $("tpreason").value = "Adres hatasi duzeltme";
+  $("tpauth").querySelectorAll("input").forEach(x => x.checked = (n === 2 ? [1, 2] : [1, 3, 5]).includes(+x.value));
+  $("tpout").innerHTML = `<div class="callout">${["",
+    "Mehmet sadece BELEDIYE: politikayı sağlamaz. h2'nin trapdoor'unu çözemez, otoritelere hiç gidilmez.",
+    "Ayşe politikayı sağlar ama yalnızca 2 otorite soruluyor: h1 için eşik (3) dolmaz.",
+    "Ayşe politikayı sağlar ve 3 otorite onaylar: iki kapı da açık. h1, h2 ve blok hash'i aynı kalır.",
+    "Zeynep KVK özniteliğiyle politikanın diğer kolunu sağlar (unutulma hakkı)."][n]}
+    <br><span class="muted">"Redaction iste" düğmesine bas.</span></div>`;
+}
+async function tpRedact() {
+  const ids = [...$("tpauth").querySelectorAll("input:checked")].map(x => +x.value);
+  if ($("tpidx").value === "") { alertBox("tpout", "Önce 'Zinciri sıfırla'."); return; }
+  $("tpbtn").disabled = true;
+  $("tpout").innerHTML = '<div class="card"><span class="spin"></span> Politika kontrolü, ardından k-DKG ve kısmi paylar...</div>';
+  try {
+    const d = await api("/api/tpch/redact", {idx: +$("tpidx").value, address: $("tpaddr").value,
+                                             reason: $("tpreason").value, uid: TPUID, authorities: ids});
+    const polOk = d.stage !== "policy", thrOk = d.ok;
+    const gate = (ok, title, body) => `<div class="card" style="border-color:${ok === null ? "var(--line)" : ok ? "var(--ok)" : "var(--bad)"}">
+      <div class="row" style="justify-content:space-between"><h4>${title}</h4>
+      ${ok === null ? '<span class="pill p-mute">denenmedi</span>' : ok ? '<span class="pill p-ok">AÇIK</span>' : '<span class="pill p-bad">KAPALI</span>'}</div>${body}</div>`;
+    const row = (k, a, b, note) => `<tr><td>${k}</td><td>${esc(a)}</td><td>${esc(b)}</td><td>${note}</td></tr>`;
+    const same = (k) => d.before[k] === d.after[k] ? '<span class="pill p-ok">AYNI</span>' : '<span class="pill p-acc">yeni</span>';
+    $("tpout").innerHTML = `
+      <div class="callout ${d.ok ? "ok" : "bad"}"><b>${d.ok ? "KABUL EDİLDİ" : "REDDEDİLDİ"}</b>: ${esc(d.message)}</div>
+      <div class="gate">
+        ${gate(polOk, "Kapı 1: Politika (h2, CP-ABE)", `<div class="muted">${esc(d.uid)}: ${d.attrs.map(a => `<span class="pill p-acc">${esc(a)}</span>`).join(" ")}</div>
+          <div class="muted" style="margin-top:6px">${polOk ? "Öznitelikler politikayı sağlıyor; geçici trapdoor kullanıcının makinesinde çözüldü." : "Politika sağlanmadı; istek otoritelere hiç gönderilmedi."}</div>`)}
+        ${gate(polOk ? thrOk : null, "Kapı 2: Eşik (h1, 3/5 otorite)", polOk ? `<table><tbody>${d.decisions.map(x => `<tr><td>Otorite ${x.id}</td>
+            <td><span class="pill ${LBL[x.status][1]}">${LBL[x.status][0]}</span></td></tr>`).join("") || '<tr><td class="muted">' + esc(d.message) + '</td></tr>'}</tbody></table>`
+          : '<div class="muted">Kapı 1 kapalı olduğu için sorulmadı.</div>')}
+      </div>
+      ${d.ok ? `<div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px;font-size:15px">Önce / sonra</h3>
+        <table class="cmp"><thead><tr><th></th><th>Önce</th><th>Sonra</th><th></th></tr></thead><tbody>
+          ${row("Adres", d.before.address, d.after.address, '<span class="pill p-warn">düzeltildi</span>')}
+          ${row("blok hash", d.before.hash, d.after.hash, same("hash"))}
+          ${row("h1", d.before.h1, d.after.h1, same("h1"))}
+          ${row("h2", d.before.h2, d.after.h2, same("h2"))}
+          ${row("r1", d.before.r1, d.after.r1, same("r1"))}
+          ${row("r2", d.before.r2, d.after.r2, same("r2"))}
+        </tbody></table></div>` : ""}`;
+    tpRenderChain(d.chain);
+  } catch (e) { alertBox("tpout", e.message); }
+  $("tpbtn").disabled = false;
 }
 </script>
 </body>
