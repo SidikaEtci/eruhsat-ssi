@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redactable Blockchain Demo</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --ink: #1c2330; --muted: #5d6778; --line: #dde1e8;
+    --ok: #1f8a4c; --ok-bg: #e6f4ec; --bad: #c0392b; --bad-bg: #fbeae8;
+    --warn: #a86b00; --warn-bg: #fdf3e1; --accent: #2b5fd9; --accent-bg: #e8effc;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background: #16213a; color: #fff; padding: 18px 28px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: #b8c3da; font-size: 14px; }
+  nav { display: flex; gap: 4px; padding: 0 28px; background: #16213a; flex-wrap: wrap; }
+  nav button { background: none; border: 0; color: #b8c3da; padding: 10px 14px; cursor: pointer;
+               font-size: 14px; border-bottom: 3px solid transparent; }
+  nav button.on { color: #fff; border-bottom-color: #6f9bff; }
+  main { max-width: 1150px; margin: 0 auto; padding: 22px 28px 60px; }
+  section { display: none; } section.on { display: block; }
+  h2 { font-size: 18px; margin: 0 0 6px; }
+  .lead { color: var(--muted); margin: 0 0 18px; max-width: 820px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .grid { display: grid; gap: 12px; }
+  .g5 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .p-ok { background: var(--ok-bg); color: var(--ok); }
+  .p-bad { background: var(--bad-bg); color: var(--bad); }
+  .p-warn { background: var(--warn-bg); color: var(--warn); }
+  .p-acc { background: var(--accent-bg); color: var(--accent); }
+  .p-mute { background: #eef0f3; color: var(--muted); }
+  button.b { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 7px 12px;
+             cursor: pointer; font-size: 14px; }
+  button.b:hover { border-color: var(--accent); }
+  button.pri { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: wait; }
+  .auth h3 { margin: 0 0 2px; font-size: 15px; }
+  .auth .name { font-size: 13px; color: var(--muted); min-height: 38px; }
+  .auth.down { background: #fafafa; border-style: dashed; }
+  .callout { border-left: 4px solid var(--accent); background: var(--accent-bg); padding: 10px 14px;
+             border-radius: 6px; margin: 14px 0; }
+  .callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  .callout.bad { border-color: var(--bad); background: var(--bad-bg); }
+  .callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .steps { list-style: none; padding: 0; margin: 0; }
+  .steps li { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 9px 0;
+              border-bottom: 1px solid var(--line); }
+  .steps .k { font-weight: 700; color: var(--accent); }
+  .steps .hit { color: var(--bad); font-weight: 600; }
+  .chain { display: flex; gap: 0; align-items: stretch; overflow-x: auto; padding-bottom: 6px; }
+  .blk { min-width: 250px; flex: 1; }
+  .arrow { align-self: center; padding: 0 6px; color: var(--muted); font-size: 22px; }
+  .blk.bad { border-color: var(--bad); background: var(--bad-bg); }
+  .blk.red { border-color: var(--warn); }
+  .kv { display: grid; grid-template-columns: 70px 1fr; gap: 2px 8px; font-size: 13px; }
+  .kv b { color: var(--muted); font-weight: 600; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; padding: 6px 10px; border: 1px solid var(--line);
+              border-radius: 7px; background: #fff; cursor: pointer; }
+  label.chk.off { opacity: .55; }
+  input[type=text] { padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; font-size: 14px; width: 100%; }
+  .form { display: grid; grid-template-columns: 140px 1fr; gap: 10px 12px; align-items: center; }
+  .cmp td:nth-child(2), .cmp td:nth-child(3) { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--accent-bg);
+          border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>E-Ruhsat · Dealer'sız Redactable Blockchain</h1>
+  <p>GJKR DKG (Şekil 2) + Ateniese–de Medeiros eşikli chameleon hash · n = 5 otorite, t = 2 → herhangi 3 otorite yeter</p>
+</header>
+<nav id="nav">
+  <button data-s="s1" class="on">1. Konsorsiyum</button>
+  <button data-s="s2">2. Anahtar nerede?</button>
+  <button data-s="s3">3. DKG senaryoları</button>
+  <button data-s="s4">4. Zincir</button>
+  <button data-s="s5">5. Redaction</button>
+</nav>
+<main>
+
+<section id="s1" class="on">
+  <h2>Konsorsiyum: 5 otorite + bulletin board</h2>
+  <p class="lead">Her otorite ayrı bir servis (9001–9005). Açılışta dealer olmadan, GJKR DKG ile ortak anahtarı
+    birlikte üretirler. Kartlardaki düğmelerle bir otoriteyi kapatıp açabilirsin; kapatınca 5. sekmede
+    sistemin 3/5 ile çalışmaya devam ettiğini gösterebilirsin.</p>
+  <div class="grid g5" id="auths"></div>
+  <div class="grid g3" style="margin-top:12px">
+    <div class="card"><div class="muted">Bulletin board (port 9000)</div><div id="board" style="margin-top:4px"></div>
+      <div class="muted" style="margin-top:6px">Herkesin aynı mesajı gördüğü yayın kanalı. Sır taşımaz. İleride Besu sözleşmesi olacak.</div></div>
+    <div class="card"><div class="muted">Ortak açık anahtar y = g<sup>x</sup></div>
+      <div id="pub" class="mono" style="margin-top:4px"></div></div>
+  </div>
+  <div id="s1msg"></div>
+</section>
+
+<section id="s2">
+  <h2>Gizli anahtar x hiçbir yerde birleşmiyor</h2>
+  <p class="lead">Dealer'lı sürümde x bir an tek bir yerde vardı. Şimdi her otorite yalnızca kendi payı x<sub>i</sub>'yi tutuyor.
+    Açıkta sadece y = g<sup>x</sup> ve Feldman taahhütleri var. x = Σ z<sub>i</sub> toplamı hiçbir yerde hesaplanmıyor.</p>
+  <div class="grid g3">
+    <div class="card"><h3 style="margin:0 0 8px;font-size:15px">Gizli paylar (her biri yalnızca kendi servisinde)</h3>
+      <table><thead><tr><th>Dosya</th><th>İzin</th><th>Boyut</th></tr></thead><tbody id="shares"></tbody></table>
+      <p class="muted">İzin <span class="mono">-rw-------</span>: yalnızca sahibi okuyabilir. Gerçek kurulumda her dosya ayrı bir kurumun sunucusunda durur. İçerikleri bu sayfada gösterilmez.</p></div>
+    <div class="card"><h3 style="margin:0 0 8px;font-size:15px">Açık dosya: pub.json</h3>
+      <div id="pubkeys"></div>
+      <p class="muted">y: ortak açık anahtar · n, t: eşik parametreleri · qual: DKG'yi geçen otoriteler · A: Feldman taahhütleri (kısmi payları doğrulamak için). <b>x alanı yok.</b></p></div>
+  </div>
+</section>
+
+<section id="s3">
+  <h2>DKG senaryoları: hileli ve kapalı otorite</h2>
+  <p class="lead">Aynı DKG kodu burada bellek içi kanallarla çalıştırılıyor; hileli bir otoriteyi canlı servise
+    eklemek kodu bozmayı gerektireceği için. Bir senaryo seç, GJKR'nin her adımında ne olduğunu gör.</p>
+  <div class="presets" id="scen"></div>
+  <div id="simout"></div>
+</section>
+
+<section id="s4">
+  <h2>Zincir: her blok hash'i bir chameleon hash</h2>
+  <p class="lead">Blok hash'i CH(m, r, s). Anahtar olmadan veriyi değiştiren biri aynı hash'i tutturamaz, zincir bozulur.
+    Bu demo ayrı bir dosya kullanır (data/demo_chain.json); gerçek ruhsat zincirine dokunmaz.</p>
+  <div class="row" style="margin-bottom:12px">
+    <button class="b pri" onclick="resetChain()">Zinciri sıfırla (3 örnek ruhsat)</button>
+    <button class="b danger" onclick="tamper()">Yetkisiz değişiklik dene (blok 0'ı anahtarsız ez)</button>
+    <button class="b" onclick="loadChain()">Yenile</button>
+  </div>
+  <div id="chainmsg"></div>
+  <div id="chain" class="chain"></div>
+</section>
+
+<section id="s5">
+  <h2>Redaction: eşikli onay</h2>
+  <p class="lead">Her redaction için otoriteler önce taze, tek kullanımlık bir k'yı yine DKG ile üretir (K = g<sup>k</sup>).
+    Sonra her onaylayan otorite kısmi payını verir: s'<sub>i</sub> = k<sub>i</sub> − e'·x<sub>i</sub>. Paylar tek tek doğrulanır;
+    3 geçerli pay Lagrange ile birleşince yeni (r', s') çıkar ve <b>hash aynı kalır</b>.</p>
+  <div class="presets">
+    <button class="b" onclick="preset(1)">Senaryo A: sadece 2 onay</button>
+    <button class="b" onclick="preset(2)">Senaryo B: gerekçesiz istek</button>
+    <button class="b" onclick="preset(3)">Senaryo C: 3 onay (1, 3, 5)</button>
+    <button class="b" onclick="preset(4)">Senaryo D: herkese sor</button>
+  </div>
+  <div class="card">
+    <div class="form">
+      <span class="muted">Blok</span><select id="ridx" style="padding:6px"></select>
+      <span class="muted">Yeni adres</span><input type="text" id="raddr" value="Ardicli Mah., Selcuklu">
+      <span class="muted">Gerekçe</span><input type="text" id="rreason" value="Adres hatasi duzeltme">
+      <span class="muted">Sorulacak otoriteler</span><div class="row" id="rauth"></div>
+    </div>
+    <div class="row" style="margin-top:14px"><button class="b pri" id="rbtn" onclick="doRedact()">Redaction iste</button>
+      <span class="muted">Eşik: en az 3 geçerli pay. 3 pay toplanınca kalan otoritelere sorulmaz.</span></div>
+  </div>
+  <div id="rout" style="margin-top:14px"></div>
+</section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let ST = null;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === b.dataset.s));
+  if (b.dataset.s === "s2") loadKeys();
+  if (b.dataset.s === "s4" || b.dataset.s === "s5") loadChain();
+});
+
+// ---------- 1. Konsorsiyum ----------
+async function loadStatus() {
+  try { ST = await api("/api/status"); } catch (e) { return; }
+  $("auths").innerHTML = ST.authorities.map(a => `
+    <div class="card auth ${a.up ? "" : "down"}">
+      <h3>Otorite ${a.id}</h3><div class="name">${esc(a.name)}</div>
+      <div class="row" style="justify-content:space-between;margin-top:8px">
+        ${a.up ? (a.ready ? '<span class="pill p-ok">Açık · pay hazır</span>' : '<span class="pill p-warn">Açık · DKG sürüyor</span>')
+               : '<span class="pill p-bad">Kapalı</span>'}
+        ${a.up ? `<button class="b danger" onclick="authAct(${a.id},'stop')">Kapat</button>`
+               : `<button class="b" onclick="authAct(${a.id},'start')">Aç</button>`}
+      </div>
+      <div class="muted mono" style="margin-top:6px">port ${a.port}</div>
+    </div>`).join("");
+  $("board").innerHTML = ST.board_up ? '<span class="pill p-ok">Açık</span>' : '<span class="pill p-bad">Kapalı</span>';
+  $("pub").innerHTML = ST.pub ? `y = ${esc(ST.pub.y)}<br><span class="muted">QUAL = [${ST.pub.qual.join(", ")}] · n = ${ST.pub.n}, t = ${ST.pub.t}</span>`
+                              : '<span class="pill p-warn">Henüz yok</span> <span class="muted">run_authorities.sh ile DKG kurulumunu başlat</span>';
+  const up = ST.authorities.filter(a => a.up).length;
+  $("s1msg").innerHTML = !ST.board_up ? `<div class="callout bad">Servisler kapalı. Terminalde: <span class="mono">bash redactable/run_authorities.sh</span></div>`
+    : up >= 3 ? `<div class="callout ${up === 5 ? "ok" : "warn"}">${up}/5 otorite açık. ${up === 5 ? "Hepsi hazır." : "En az 3 açık olduğu sürece redaction yapılabilir (kapalı otorite her redaction'da ~20 sn beklenir)."}</div>`
+    : `<div class="callout bad">${up}/5 otorite açık. Eşik 3: redaction yapılamaz.</div>`;
+  renderAuthChecks();
+}
+async function authAct(i, act) {
+  try { await api(`/api/authority/${i}/${act}`, {}); } catch (e) { alertBox("s1msg", e.message); }
+  setTimeout(loadStatus, act === "start" ? 1500 : 400);
+}
+setInterval(loadStatus, 3000); loadStatus();
+
+function alertBox(id, msg, kind = "bad") { $(id).innerHTML = `<div class="callout ${kind}">${esc(msg)}</div>`; }
+
+// ---------- 2. Anahtar ----------
+async function loadKeys() {
+  const k = await api("/api/keys");
+  $("shares").innerHTML = k.shares.length ? k.shares.map(f => `<tr><td class="mono">${esc(f.name)}</td><td class="mono">${esc(f.mode)}</td><td>${f.size} B</td></tr>`).join("")
+    : '<tr><td colspan="3" class="muted">Pay dosyası yok. Önce DKG kurulumu.</td></tr>';
+  if (!ST) await loadStatus();
+  $("pubkeys").innerHTML = ST.pub ? `<div class="row">${ST.pub.keys.map(x => `<span class="pill p-acc mono">${esc(x)}</span>`).join("")}</div>
+     <p class="mono" style="margin:10px 0 0">y = ${esc(ST.pub.y)}</p>` : '<span class="muted">pub.json yok</span>';
+}
+
+// ---------- 3. DKG senaryoları ----------
+(async () => {
+  const sc = await api("/api/dkg/scenarios");
+  $("scen").innerHTML = sc.map(s => `<button class="b" onclick="sim('${s.id}', this)">${esc(s.title)}</button>`).join("");
+})();
+async function sim(id, btn) {
+  document.querySelectorAll("#scen button").forEach(b => b.disabled = true);
+  $("simout").innerHTML = '<div class="card"><span class="spin"></span> 5 otorite DKG çalıştırıyor...</div>';
+  try {
+    const d = await api("/api/dkg/simulate", {scenario: id});
+    const first = Object.values(d.parties)[0];
+    $("simout").innerHTML = `
+      <div class="callout">${esc(d.explain)}</div>
+      <div class="grid g3">
+        <div class="card"><h3 style="margin:0 0 6px;font-size:15px">GJKR adımları</h3><ul class="steps">
+          ${d.steps.map(s => `<li><span class="k">${esc(s.step)}</span><div><div>${esc(s.title)}</div>
+            <div class="${s.alert ? "hit" : "muted"}">${esc(s.detail)}</div></div></li>`).join("")}
+        </ul></div>
+        <div class="card"><h3 style="margin:0 0 6px;font-size:15px">Sonuç</h3>
+          <table><thead><tr><th>Otorite</th><th>Durum</th><th>Bulduğu y</th></tr></thead><tbody>
+          ${[1,2,3,4,5].map(i => {
+              const p = d.parties[i];
+              const st = d.offline.includes(i) ? '<span class="pill p-bad">Kapalı</span>'
+                : first.disqualified.includes(i) ? '<span class="pill p-bad">Elendi</span>'
+                : first.reconstructed.includes(i) ? '<span class="pill p-warn">QUAL · z<sub>i</sub> açıkça kuruldu</span>'
+                : '<span class="pill p-ok">QUAL</span>';
+              return `<tr><td>${i}</td><td>${st}</td><td class="mono">${p ? esc(p.y) : "–"}</td></tr>`;
+          }).join("")}
+          </tbody></table>
+          <div class="callout ${d.same_y ? "ok" : "bad"}" style="margin-bottom:0">
+            ${d.same_y ? "Dürüst otoritelerin hepsi aynı y'yi buldu" : "Otoriteler farklı y buldu!"} ·
+            QUAL = [${first.qual.join(", ")}] · her x<sub>i</sub> kendi Feldman doğrulama anahtarıyla uyumlu:
+            ${Object.values(d.parties).every(p => p.vk_ok) ? "EVET" : "HAYIR"}</div>
+        </div>
+      </div>`;
+  } catch (e) { alertBox("simout", e.message); }
+  document.querySelectorAll("#scen button").forEach(b => b.disabled = false);
+}
+
+// ---------- 4. Zincir ----------
+function renderChain(c, target = "chain") {
+  $(target).innerHTML = c.blocks.map((b, k) => `
+    ${k ? '<div class="arrow">→</div>' : ""}
+    <div class="card blk ${b.valid ? (b.redactions.length ? "red" : "") : "bad"}">
+      <div class="row" style="justify-content:space-between"><b>Blok ${b.n}</b>
+        ${b.valid ? '<span class="pill p-ok">geçerli</span>' : '<span class="pill p-bad">GEÇERSİZ</span>'}</div>
+      <div style="margin:6px 0 8px"><div>${esc(b.data.business)}</div>
+        <div class="muted">${esc(b.data.license_id)} · ${esc(b.data.address)}</div></div>
+      <div class="kv mono"><b>hash</b><span>${esc(b.hash)}</span><b>r</b><span>${esc(b.r)}</span>
+        <b>s</b><span>${esc(b.s)}</span><b>önceki</b><span>${esc(b.prev)}</span></div>
+      ${b.redactions.map(r => `<div class="callout warn" style="margin:8px 0 0;font-size:13px">Redaction: ${esc(r.reason)}<br>
+        Onaylayan: [${r.approved_by.join(", ")}] · ${esc(r.time)}</div>`).join("")}
+    </div>`).join("") || '<div class="muted">Zincir boş. "Zinciri sıfırla" ile 3 örnek ruhsat ekle.</div>';
+}
+function chainMsg(c) {
+  $("chainmsg").innerHTML = `<div class="callout ${c.valid ? "ok" : "bad"}">${esc(c.message)}</div>`;
+}
+async function loadChain() {
+  try {
+    const c = await api("/api/chain"); renderChain(c); chainMsg(c);
+    const sel = $("ridx"), cur = sel.value;
+    sel.innerHTML = c.blocks.map(b => `<option value="${b.n}">Blok ${b.n}: ${esc(b.data.business)} (${esc(b.data.address)})</option>`).join("");
+    if (cur) sel.value = cur;
+  } catch (e) { alertBox("chainmsg", e.message); }
+}
+async function resetChain() { try { const c = await api("/api/chain/reset", {}); renderChain(c); chainMsg(c); loadChain(); } catch (e) { alertBox("chainmsg", e.message); } }
+async function tamper() {
+  try {
+    const c = await api("/api/chain/tamper", {idx: 0, address: "SAHTE ADRES"});
+    renderChain(c);
+    $("chainmsg").innerHTML = `<div class="callout bad"><b>${esc(c.message)}</b>. Blok 0'ın adresi anahtarsız değiştirildi;
+      CH(m', r, s) artık kayıtlı hash'e eşit değil. (Bu değişiklik kaydedilmedi; "Yenile" ile asıl zincire dön.)</div>`;
+  } catch (e) { alertBox("chainmsg", e.message); }
+}
+
+// ---------- 5. Redaction ----------
+function renderAuthChecks() {
+  const box = $("rauth"); if (!ST) return;
+  const checked = new Set([...box.querySelectorAll("input:checked")].map(x => +x.value));
+  const init = !box.children.length;
+  box.innerHTML = ST.authorities.map(a => `<label class="chk ${a.up ? "" : "off"}" title="${esc(a.name)}">
+    <input type="checkbox" value="${a.id}" ${(init ? [1,3,5].includes(a.id) : checked.has(a.id)) ? "checked" : ""}>
+    ${a.id}${a.up ? "" : " (kapalı)"}</label>`).join("");
+}
+function setAuths(ids) { $("rauth").querySelectorAll("input").forEach(x => x.checked = ids.includes(+x.value)); }
+function preset(n) {
+  $("ridx").value = "0"; $("raddr").value = "Ardicli Mah., Selcuklu";
+  $("rreason").value = n === 2 ? "" : "Adres hatasi duzeltme";
+  setAuths(n === 1 ? [1, 2] : n === 2 ? [1, 2, 3] : n === 3 ? [1, 3, 5] : [1, 2, 3, 4, 5]);
+  $("rout").innerHTML = `<div class="callout">${[
+    "", "Sadece 2 otorite soruluyor. İkisi de onaylasa bile eşik 3; birleştirme matematiksel olarak mümkün değil.",
+    "Gerekçe boş. Otoriteler kısmi pay vermeyi reddeder (gerçekte burası insan onayı / kural motoru).",
+    "3 otorite onaylar; hash aynı kalır, r ve s yenilenir.",
+    "Hepsine sırayla sorulur; kapalı olan varsa 'ulaşılamadı' görünür, 3 onay toplanınca kalanlara sorulmaz."][n]}
+    <br><span class="muted">"Redaction iste" düğmesine bas.</span></div>`;
+}
+const LBL = {approved: ["ONAYLADI", "p-ok"], rejected: ["REDDETTİ", "p-bad"], unreachable: ["ULAŞILAMADI", "p-bad"], skipped: ["SORULMADI (eşik doldu)", "p-mute"]};
+async function doRedact() {
+  const ids = [...$("rauth").querySelectorAll("input:checked")].map(x => +x.value);
+  const down = ST ? ST.authorities.filter(a => !a.up).length : 0;
+  $("rbtn").disabled = true;
+  $("rout").innerHTML = `<div class="card"><span class="spin"></span> k-DKG çalışıyor, ardından kısmi paylar toplanıyor...
+    ${down ? `<br><span class="muted">${down} otorite kapalı: k-DKG ilk turda onu ~20 sn bekleyecek.</span>` : ""}</div>`;
+  try {
+    const d = await api("/api/redact", {idx: +$("ridx").value, address: $("raddr").value, reason: $("rreason").value, authorities: ids});
+    const same = d.before.hash === d.after.hash, changed = d.before.r !== d.after.r;
+    const row = (k, a, b, note) => `<tr><td>${k}</td><td>${esc(a)}</td><td>${esc(b)}</td><td>${note}</td></tr>`;
+    $("rout").innerHTML = `
+      <div class="callout ${d.ok ? "ok" : "bad"}"><b>${d.ok ? "KABUL EDİLDİ" : "REDDEDİLDİ"}</b>: ${esc(d.message)}</div>
+      <div class="grid g3">
+        <div class="card"><h3 style="margin:0 0 6px;font-size:15px">Otoritelerin kararları</h3>
+          <table><tbody>${d.decisions.map(x => `<tr><td>Otorite ${x.id}</td>
+            <td><span class="pill ${LBL[x.status][1]}">${LBL[x.status][0]}</span></td>
+            <td class="muted">${esc(x.detail)}</td></tr>`).join("") || '<tr><td class="muted">Karar yok</td></tr>'}</tbody></table></div>
+        <div class="card"><h3 style="margin:0 0 6px;font-size:15px">Önce / sonra</h3>
+          <table class="cmp"><thead><tr><th></th><th>Önce</th><th>Sonra</th><th></th></tr></thead><tbody>
+            ${row("Adres", d.before.address, d.after.address, d.before.address !== d.after.address ? '<span class="pill p-warn">düzeltildi</span>' : '<span class="pill p-mute">aynı</span>')}
+            ${row("hash", d.before.hash, d.after.hash, same ? '<span class="pill p-ok">AYNI</span>' : '<span class="pill p-bad">DEĞİŞTİ</span>')}
+            ${row("r", d.before.r, d.after.r, changed ? '<span class="pill p-acc">yeni</span>' : '<span class="pill p-mute">aynı</span>')}
+            ${row("s", d.before.s, d.after.s, d.before.s !== d.after.s ? '<span class="pill p-acc">yeni</span>' : '<span class="pill p-mute">aynı</span>')}
+          </tbody></table>
+          <div class="callout ${d.chain.valid ? "ok" : "bad"}" style="margin-bottom:0">${esc(d.chain.message)}
+            ${d.ok ? " · Hash değişmediği için sonraki blokların bağı kırılmadı." : ""}</div></div>
+      </div>
+      <h3 style="font-size:15px;margin:18px 0 8px">Zincir</h3><div id="rchain" class="chain"></div>`;
+    renderChain(d.chain, "rchain");
+  } catch (e) { alertBox("rout", e.message); }
+  $("rbtn").disabled = false;
+}
+</script>
+</body>
+</html>
