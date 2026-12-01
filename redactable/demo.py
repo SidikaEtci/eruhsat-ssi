@@ -14,7 +14,7 @@ c.add_block({"license_id": "2026-KON-003", "business": "Karatay Pide", "address"
 print("1) Zincir:", c.verify_chain()[1])
 
 b = c.blocks[0]
-h_before, r_before = b["hash"], b["randomness"]
+h_before, r_before, s_before = b["hash"], b["r"], b["s"]
 print("\n2) Yetkisiz degisiklik (veriyi dogrudan ezmek):")
 bak = copy.deepcopy(c.blocks)
 c.blocks[0]["data"]["address"] = "SAHTE"
@@ -39,7 +39,9 @@ b = c.blocks[0]
 print("  hash once :", short(h_before))
 print("  hash sonra:", short(b["hash"]), "(AYNI)" if b["hash"] == h_before else "(DEGISTI!)")
 print("  r once    :", short(r_before))
-print("  r sonra   :", short(b["randomness"]), "(yeni)")
+print("  r sonra   :", short(b["r"]), "(yeni)")
+print("  s once    :", short(s_before))
+print("  s sonra   :", short(b["s"]), "(yeni)")
 print("  veri      :", b["data"]["address"])
 print("  kayit     :", b["redactions"][0]["approved_by"], b["redactions"][0]["reason"])
 print("  Zincir    :", c.verify_chain()[1])

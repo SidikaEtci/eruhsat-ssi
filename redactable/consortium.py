@@ -6,6 +6,8 @@ NAMES = {
     4: "Bağımsız Denetim Kurulu (KVK Kurulu)",
     5: "Tarım ve Orman Bakanlığı (gıda işletmeleri)",
 }
+N, T = 5, 2          # t=2 → herhangi 3 otorite yeter
+BOARD_PORT = 9000    # bulletin board (yayın kanalı)
 
 
 def port(i: int) -> int:

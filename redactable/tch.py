@@ -1,190 +1,144 @@
-"""Esikli (t-of-n) RSA Chameleon Hash (Wang vd. TCH, Shoup esikli RSA tabanli).
+"""Eşikli, anahtar ifşası olmayan chameleon hash (Ateniese–de Medeiros, SCN 2004).
+Ayrık logaritma tabanlı; trapdoor x, GJKR DKG ile paylaşılır (bkz. dkg.py).
 Sadece Python stdlib. Python >= 3.8."""
 import hashlib
-import math
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-L1 = 128  # ZK kanit hash uzunlugu (bit)
-
-# ---------------- asal uretimi ----------------
-_SMALL = [p for p in range(3, 3000) if all(p % q for q in range(2, int(p ** 0.5) + 1))]
-
-
-def _mr(n, rounds=30):
-    if n < 2:
-        return False
-    for p in [2] + _SMALL[:10]:
-        if n % p == 0:
-            return n == p
-    d, s = n - 1, 0
-    while d % 2 == 0:
-        d //= 2
-        s += 1
-    for _ in range(rounds):
-        a = secrets.randbelow(n - 3) + 2
-        x = pow(a, d, n)
-        if x in (1, n - 1):
-            continue
-        for _ in range(s - 1):
-            x = x * x % n
-            if x == n - 1:
-                break
-        else:
-            return False
-    return True
+# ---------------- Grup: RFC 3526, 2048-bit MODP (p = 2q + 1) ----------------
+P = int(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74"
+    "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437"
+    "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05"
+    "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB"
+    "9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B"
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718"
+    "3995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
+Q = (P - 1) // 2
+G = 4  # q mertebeli alt grubun üreteci (karekök kalanı)
 
 
-def safe_prime(bits):
-    """p = 2q+1 (p, q asal). Doner (p, q)."""
-    while True:
-        q = secrets.randbits(bits - 1) | (1 << (bits - 2)) | 1
-        p = 2 * q + 1
-        if any(q % s == 0 or p % s == 0 for s in _SMALL):
-            continue
-        if pow(2, q - 1, q) != 1 or pow(2, p - 1, p) != 1:
-            continue
-        if _mr(q) and _mr(p):
-            return p, q
+def _hash_to_group(label: str) -> int:
+    """Kimsenin log_G'sini bilmediği üreteç: (SHA-256(label) mod p)^2 mod p."""
+    return pow(int.from_bytes(hashlib.sha256(label.encode()).digest(), "big") % P, 2, P)
 
 
-# ---------------- yardimcilar ----------------
+H_PED = _hash_to_group("E-Ruhsat-pedersen-h")  # Pedersen-VSS ikinci üreteci
+
+_RLEN = (Q.bit_length() + 7) // 8
+
+
+def Hq(m: str, r: int) -> int:
+    """H(m, r): SHA-256 → mod q (uzunluk önekli kodlama)."""
+    mb = m.encode()
+    d = hashlib.sha256(len(mb).to_bytes(8, "big") + mb + (r % Q).to_bytes(_RLEN, "big")).digest()
+    return int.from_bytes(d, "big") % Q
+
+
+def lagrange_at_zero(S, q=Q) -> dict:
+    """λ_i (i ∈ S): f(0) = Σ λ_i f(i) mod q."""
+    lam = {}
+    for i in S:
+        num, den = 1, 1
+        for j in S:
+            if j != i:
+                num = num * (-j) % q
+                den = den * (i - j) % q
+        lam[i] = num * pow(den, -1, q) % q
+    return lam
+
+
+def feldman_eval(A_row, j: int) -> int:
+    """Π_k A_k^(j^k) mod p  (= g^{f(j)})."""
+    acc = 1
+    for k, A in enumerate(A_row):
+        acc = acc * pow(A, pow(j, k, Q), P) % P
+    return acc
+
+
+# ---------------- Açık anahtar (DKG çıktısı) ----------------
 @dataclass
 class PublicKey:
-    N: int
-    e: int
-    v: int
-    vks: list
+    """DKG'nin açık çıktısı. x için y = g^x; k için aynı yapı K = g^k taşır."""
+    y: int
     n: int
     t: int
+    qual: list
+    A: dict  # i -> [A_i0..A_it] (Feldman, Adım 4)
+    _vk: dict = field(default_factory=dict, repr=False, compare=False)
+
+    def vk(self, i: int) -> int:
+        """g^{x_i} = Π_{j∈QUAL} Π_k A_jk^{i^k}  (kısmi pay doğrulaması için)."""
+        if i not in self._vk:
+            acc = 1
+            for j in self.qual:
+                acc = acc * feldman_eval(self.A[j], i) % P
+            self._vk[i] = acc
+        return self._vk[i]
 
     def to_dict(self):
-        return {"N": hex(self.N), "e": self.e, "v": hex(self.v),
-                "vks": [hex(x) for x in self.vks], "n": self.n, "t": self.t}
+        return {"y": hex(self.y), "n": self.n, "t": self.t, "qual": list(self.qual),
+                "A": {str(i): [hex(a) for a in row] for i, row in self.A.items()}}
 
     @staticmethod
     def from_dict(d):
-        return PublicKey(int(d["N"], 16), d["e"], int(d["v"], 16),
-                         [int(x, 16) for x in d["vks"]], d["n"], d["t"])
+        return PublicKey(int(d["y"], 16), d["n"], d["t"], list(d["qual"]),
+                         {int(i): [int(a, 16) for a in row] for i, row in d["A"].items()})
 
 
-def _H(pk, m: str) -> int:
-    """Full-domain hash: mesaj -> Z_N"""
-    need = (pk.N.bit_length() + 7) // 8 + 16
-    out, ctr = b"", 0
-    while len(out) < need:
-        out += hashlib.sha256(ctr.to_bytes(4, "big") + m.encode()).digest()
-        ctr += 1
-    return int.from_bytes(out, "big") % pk.N
+# ---------------- Chameleon hash ----------------
+def _core(pk, m, r, s) -> int:
+    return (r - pow(pk.y, Hq(m, r), P) * pow(G, s, P) % P) % Q
 
 
-def _hc(*ints) -> int:
-    h = hashlib.sha256()
-    for x in ints:
-        b = x.to_bytes((x.bit_length() + 7) // 8 or 1, "big")
-        h.update(len(b).to_bytes(4, "big") + b)
-    return int.from_bytes(h.digest()[: L1 // 8], "big")
-
-
-def _egcd(a, b):
-    if b == 0:
-        return a, 1, 0
-    g, x, y = _egcd(b, a % b)
-    return g, y, x - (a // b) * y
-
-
-def _x(pk, h, m_new):
-    return h * pow(_H(pk, m_new), -1, pk.N) % pk.N
-
-
-# ---------------- 1) Anahtar uretimi (dealer) ----------------
-def keygen(n=5, t=2, bits=1024):
-    """Doner (pk, {i: s_i}). Ozel us d fonksiyondan disari cikmaz."""
-    while True:
-        p, p1 = safe_prime(bits // 2)
-        q, q1 = safe_prime(bits // 2)
-        if p != q:
-            break
-    N, M = p * q, p1 * q1
-    e = 65537
-    assert e > n and math.gcd(e, M) == 1
-    d = pow(e, -1, M)
-    coeffs = [d] + [secrets.randbelow(M) for _ in range(t)]
-    shares = {i: sum(c * pow(i, k, M) for k, c in enumerate(coeffs)) % M
-              for i in range(1, n + 1)}
-    v = secrets.randbelow(N) ** 2 % N
-    vks = [pow(v, shares[i], N) for i in range(1, n + 1)]
-    return PublicKey(N, e, v, vks, n, t), shares
-
-
-# ---------------- 2) Chameleon hash ----------------
 def hash_(pk, m: str):
-    """h = H(m) * r^e mod N. Doner (h, r)."""
-    while True:
-        r = secrets.randbelow(pk.N - 2) + 2
-        if math.gcd(r, pk.N) == 1:
-            break
-    return _H(pk, m) * pow(r, pk.e, pk.N) % pk.N, r
+    """Rastgele r, s ∈ Z_q; hsh = (r − (y^e · g^s mod p)) mod q. Döner (hsh, r, s)."""
+    r, s = secrets.randbelow(Q), secrets.randbelow(Q)
+    return _core(pk, m, r, s), r, s
 
 
-def verify(pk, m: str, h: int, r: int) -> bool:
-    return 1 < r < pk.N and h == _H(pk, m) * pow(r, pk.e, pk.N) % pk.N
+def verify(pk, m: str, hsh: int, r: int, s: int) -> bool:
+    return 0 <= r < Q and 0 <= s < Q and 0 <= hsh < Q and hsh == _core(pk, m, r, s)
 
 
-# ---------------- 3) Kismi uyarlama (her yetkili) ----------------
-def par_adapt(pk, i, s_i, h, m_new):
-    """Yetkili i'nin kismi payi + dogruluk kaniti (Fiat-Shamir)."""
-    delta = math.factorial(pk.n)
-    x = _x(pk, h, m_new)
-    xt = pow(x, 4 * delta, pk.N)
-    ri = pow(x, 2 * delta * s_i, pk.N)
-    rnd = secrets.randbits(pk.N.bit_length() + 2 * L1)
-    v1, x1 = pow(pk.v, rnd, pk.N), pow(xt, rnd, pk.N)
-    c = _hc(i, pk.v, xt, pk.vks[i - 1], ri * ri % pk.N, v1, x1)
-    z = s_i * c + rnd
-    return {"i": i, "r": hex(ri), "c": hex(c), "z": hex(z)}
+# ---------------- Eşikli çakışma (collision) ----------------
+def new_r(hsh: int, kpub) -> int:
+    """r' = (hsh + (K mod p)) mod q."""
+    return (hsh + kpub.y) % Q
 
 
-def par_verify(pk, st, h, m_new) -> bool:
+def partial_adapt(pk, kpub, i: int, x_i: int, k_i: int, hsh: int, m_new: str) -> dict:
+    """Yetkili i'nin kısmi payı: s'_i = k_i − e'·x_i mod q."""
+    e = Hq(m_new, new_r(hsh, kpub))
+    return {"i": i, "s": hex((k_i - e * x_i) % Q)}
+
+
+def partial_verify(pk, kpub, share: dict, hsh: int, m_new: str) -> bool:
+    """g^{s'_i} == g^{k_i} · (g^{x_i})^{−e'}"""
     try:
-        i, ri, c, z = st["i"], int(st["r"], 16), int(st["c"], 16), int(st["z"], 16)
-        delta = math.factorial(pk.n)
-        xt = pow(_x(pk, h, m_new), 4 * delta, pk.N)
-        vk = pk.vks[i - 1]
-        ri2 = ri * ri % pk.N
-        v1 = pow(pk.v, z, pk.N) * pow(vk, -c, pk.N) % pk.N
-        x1 = pow(xt, z, pk.N) * pow(ri2, -c, pk.N) % pk.N
-        return c == _hc(i, pk.v, xt, vk, ri2, v1, x1)
+        i, s_i = int(share["i"]), int(share["s"], 16)
+        if not (1 <= i <= pk.n and 0 <= s_i < Q):
+            return False
+        e = Hq(m_new, new_r(hsh, kpub))
+        return pow(G, s_i, P) == kpub.vk(i) * pow(pk.vk(i), Q - e, P) % P
     except Exception:
         return False
 
 
-# ---------------- 4) Birlestirme (modifier) ----------------
-def combine(pk, shares, h, m_new) -> int:
-    """>= t+1 gecerli paydan yeni r uretir."""
-    if len(shares) < pk.t + 1:
-        raise ValueError(f"Yetersiz onay: {len(shares)} pay var, en az {pk.t + 1} gerekli")
-    for s in shares:
-        if not par_verify(pk, s, h, m_new):
-            raise ValueError(f"Gecersiz kismi pay: yetkili {s.get('i')}")
-    uniq = {s["i"]: s for s in shares}
+def combine(pk, kpub, shares, hsh: int, m_new: str):
+    """>= t+1 geçerli kısmi paydan (r', s') üretir."""
+    uniq = {}
+    for sh in shares:
+        if not partial_verify(pk, kpub, sh, hsh, m_new):
+            raise ValueError(f"Gecersiz kismi pay: yetkili {sh.get('i')}")
+        uniq[int(sh["i"])] = int(sh["s"], 16)
     if len(uniq) < pk.t + 1:
-        raise ValueError("Ayni yetkiliden tekrarlanan paylar sayilmaz")
+        raise ValueError(f"Yetersiz onay: {len(uniq)} pay var, en az {pk.t + 1} gerekli")
     S = sorted(uniq)[: pk.t + 1]
-    delta = math.factorial(pk.n)
-    w = 1
-    for i in S:
-        num, den = delta, 1
-        for j in S:
-            if j != i:
-                num *= j
-                den *= (j - i)
-        lam = num // den
-        w = w * pow(int(uniq[i]["r"], 16), 2 * lam, pk.N) % pk.N
-    x = _x(pk, h, m_new)
-    g, a, b = _egcd(pk.e, 4 * delta * delta)
-    assert g == 1
-    r_new = pow(x, a, pk.N) * pow(w, b, pk.N) % pk.N
-    if not verify(pk, m_new, h, r_new):
+    lam = lagrange_at_zero(S)
+    s_new = sum(lam[i] * uniq[i] for i in S) % Q
+    r_new = new_r(hsh, kpub)
+    if not verify(pk, m_new, hsh, r_new, s_new):
         raise ValueError("Birlestirme basarisiz")
-    return r_new
+    return r_new, s_new
