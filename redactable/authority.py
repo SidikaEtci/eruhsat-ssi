@@ -95,7 +95,7 @@ def _check_ledger(q: Req):
         import besu_rpc
         c = besu_rpc.Contract(besu_rpc.Rpc(BESU_RPC, timeout=5), q.ledger["address"])
         idx = int(q.ledger["idx"])
-        on_m, on_h = c.call("messageOf", idx), c.call("getRecord", idx)[4]
+        on_m, on_h = c.call("messageOf", idx), c.call("thresholdHash", idx)  # TCH ve TPCH defterinde aynı
     except Exception as e:
         raise HTTPException(403, f"Kayıt kendi Besu düğümümden okunamadı: {e}")
     if on_m != q.m or int.from_bytes(on_h, "big") != int(q.h, 16):

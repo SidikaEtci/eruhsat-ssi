@@ -1,5 +1,6 @@
 #!/bin/bash
-# IPFS daemon, ilan panosu (9000), 5 yetkili servisi (9001-9005) ve API'yi (8000) arka planda başlatır.
+# IPFS daemon, ilan panosu (9000), 5 yetkili servisi (9001-9005), öznitelik otoritesi (9100)
+# ve API'yi (8000) arka planda başlatır.
 # Redakte defteri: Besu sözleşmesi kuruluysa Besu (~/besu-qbft/start.sh ile ağ ayakta olmalı), değilse dosya.
 # Kullanım: bash scripts/start_services.sh        Durdurma: bash scripts/start_services.sh stop
 cd "$(dirname "$0")/.."
@@ -12,7 +13,7 @@ mkdir -p "$LOGS"
 up() { ss -ltn | grep -q ":$1 "; }
 
 # Desenler ^ ile başlar: yalnızca sunucu süreçleri eşleşir, bu komutu içeren kabuklar değil
-PATTERNS=("^[^ ]*python[0-9.]* [^ ]*uvicorn (authority|board):app" "^[^ ]*python[0-9.]* api\.py" "^[^ ]*ipfs daemon")
+PATTERNS=("^[^ ]*python[0-9.]* [^ ]*uvicorn (authority|board|attr_authority):app" "^[^ ]*python[0-9.]* api\.py" "^[^ ]*ipfs daemon")
 running() { for pat in "${PATTERNS[@]}"; do pgrep -f "$pat"; done; }
 
 if [ "$1" = "stop" ]; then
@@ -56,7 +57,11 @@ for i in 1 2 3 4 5; do
   (cd redactable && AUTH_ID=$i exec nohup "$PY/uvicorn" authority:app --port $((9000 + i)) \
      --log-level warning > "$LOGS/authority_$i.log" 2>&1 < /dev/null) &
 done
-echo "İlan panosu 9000, yetkili servisleri 9001-9005"
+if ! up 9100; then  # TPCH: kullanıcı kaydı, öznitelik anahtarları, zincirdeki kullanıcı dizini
+  (cd redactable && exec nohup "$PY/uvicorn" attr_authority:app --port 9100 \
+     --log-level warning > "$LOGS/attr_authority.log" 2>&1 < /dev/null) &
+fi
+echo "İlan panosu 9000, yetkili servisleri 9001-9005, öznitelik otoritesi 9100"
 
 # API IPFS'e bağlanana kadar bekle
 for _ in $(seq 1 20); do up 5001 && break; sleep 1; done
@@ -67,8 +72,8 @@ else
   echo "API başlatıldı (log: logs/api.log)"
 fi
 
-all_up() { for p in 5001 9000 9001 9002 9003 9004 9005 8000; do up $p || return 1; done; }
+all_up() { for p in 5001 9000 9001 9002 9003 9004 9005 9100 8000; do up $p || return 1; done; }
 for _ in $(seq 1 30); do all_up && break; sleep 1; done
-for p in 5001 9000 9001 9002 9003 9004 9005 8000; do
+for p in 5001 9000 9001 9002 9003 9004 9005 9100 8000; do
   up $p && echo "  ✅ port $p" || echo "  ❌ port $p (logs/ klasörüne bakın)"
 done

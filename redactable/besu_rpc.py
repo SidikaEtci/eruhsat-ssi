@@ -1,5 +1,5 @@
 """Besu JSON-RPC için küçük istemci (web3.py gerekmez: eth_abi + eth_account + requests).
-RedactableLedger.sol'un derlenmiş ABI'si besu/RedactableLedger.json'dan okunur."""
+Sözleşmelerin derlenmiş ABI'leri besu/<Ad>.json'dan okunur (besu/build.py)."""
 import json
 import time
 from pathlib import Path
@@ -8,7 +8,7 @@ import requests
 from eth_abi import decode, encode
 from eth_utils import keccak, to_checksum_address
 
-ARTIFACT = Path(__file__).parent / "besu" / "RedactableLedger.json"
+BUILD = Path(__file__).parent / "besu"
 _ERROR_SELECTOR = bytes.fromhex("08c379a0")  # Error(string)
 
 
@@ -20,8 +20,8 @@ class Reverted(RuntimeError):
     """İşlem sözleşme tarafından reddedildi (require)."""
 
 
-def artifact():
-    return json.loads(ARTIFACT.read_text())
+def artifact(name="RedactableLedger"):
+    return json.loads((BUILD / f"{name}.json").read_text())
 
 
 def _abi_type(p):
@@ -89,9 +89,9 @@ class Rpc:
 
 
 class Contract:
-    def __init__(self, rpc: Rpc, address: str, abi=None):
+    def __init__(self, rpc: Rpc, address: str, abi=None, name="RedactableLedger"):
         self.rpc, self.address = rpc, to_checksum_address(address)
-        self.abi = abi or artifact()["abi"]
+        self.abi = abi or artifact(name)["abi"]
         self.fns = {f["name"]: f for f in self.abi if f["type"] == "function"}
         self.events = {e["name"]: e for e in self.abi if e["type"] == "event"}
 
@@ -129,8 +129,8 @@ class Contract:
         return out
 
 
-def deploy(rpc: Rpc, account, chain_id: int, *ctor_args) -> tuple[str, dict]:
-    art = artifact()
+def deploy(rpc: Rpc, account, chain_id: int, *ctor_args, name="RedactableLedger") -> tuple[str, dict]:
+    art = artifact(name)
     ctor = next((x for x in art["abi"] if x["type"] == "constructor"), {"inputs": []})
     data = bytes.fromhex(art["bytecode"][2:]) + encode([_abi_type(i) for i in ctor["inputs"]], list(ctor_args))
     rc = rpc.send_tx(account, None, data, chain_id)

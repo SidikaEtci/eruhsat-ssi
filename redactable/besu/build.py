@@ -1,4 +1,4 @@
-"""RedactableLedger.sol'u derler → RedactableLedger.json (abi + bytecode).
+"""Sözleşmeleri derler → <Ad>.json (abi + bytecode): RedactableLedger (TCH), TpchLedger (TPCH).
 Çalışma zamanında solc gerekmez; derlenmiş çıktı depoda tutulur.
 Kullanım: python besu/build.py   (solc: $SOLC, PATH ya da Hardhat önbelleği)"""
 import glob
@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SRC = HERE / "RedactableLedger.sol"
-OUT = HERE / "RedactableLedger.json"
+CONTRACTS = ("RedactableLedger", "TpchLedger")
+SOURCES = ("DLChameleon.sol", "RedactableLedger.sol", "TpchLedger.sol")
 VERSION = "0.8.24"
 
 
@@ -29,13 +29,13 @@ def main():
     solc = find_solc()
     std = {
         "language": "Solidity",
-        "sources": {SRC.name: {"content": SRC.read_text()}},
+        "sources": {f: {"content": (HERE / f).read_text()} for f in SOURCES},
         "settings": {
             # Ağ genesis'i berlinBlock: 0 → PUSH0/MCOPY yok
             "evmVersion": "berlin",
             "optimizer": {"enabled": True, "runs": 200},
             "viaIR": True,
-            "outputSelection": {"*": {"RedactableLedger": ["abi", "evm.bytecode.object"]}},
+            "outputSelection": {"*": {c: ["abi", "evm.bytecode.object"] for c in CONTRACTS}},
         },
     }
     res = json.loads(subprocess.run([solc, "--standard-json"], input=json.dumps(std),
@@ -45,11 +45,12 @@ def main():
         print(e["formattedMessage"], file=sys.stderr)
     if errs:
         sys.exit(1)
-    c = res["contracts"][SRC.name]["RedactableLedger"]
-    OUT.write_text(json.dumps({"compiler": f"solc {VERSION}", "evmVersion": "berlin",
-                               "abi": c["abi"], "bytecode": "0x" + c["evm"]["bytecode"]["object"]},
-                              indent=1))
-    print(f"{OUT.name}: {len(c['evm']['bytecode']['object']) // 2} bayt bytecode")
+    for name in CONTRACTS:
+        c = res["contracts"][f"{name}.sol"][name]
+        (HERE / f"{name}.json").write_text(json.dumps(
+            {"compiler": f"solc {VERSION}", "evmVersion": "berlin",
+             "abi": c["abi"], "bytecode": "0x" + c["evm"]["bytecode"]["object"]}, indent=1))
+        print(f"{name}.json: {len(c['evm']['bytecode']['object']) // 2} bayt bytecode")
 
 
 if __name__ == "__main__":
