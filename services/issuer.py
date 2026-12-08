@@ -13,7 +13,7 @@ from utils.verifiable_credentials import VerifiableCredentialManager
 
 
 class LicenseIssuer:
-    """Ruhsat ihracı: akıllı sözleşme kuralları, şifreli IPFS, VC, blokzincir kaydı."""
+    """Ruhsat ihracı: akıllı sözleşme kuralları, şifreli IPFS, VC, redakte edilebilir zincir."""
 
     def __init__(self):
         self.ipfs = IPFSManager()
@@ -58,7 +58,10 @@ class LicenseIssuer:
         except Exception as exc:
             print(f"   Blockchain log failed: {exc}")
 
-        # 5. Cüzdana teklif (holder_id verildiyse)
+        # 5. Redakte edilebilir zincir (CID + belge özeti)
+        self._add_redactable_record(license_id, ipfs_hash, document_hash)
+
+        # 6. Cüzdana teklif (holder_id verildiyse)
         holder_id = (license_data.get("holder_id") or "").strip()
         if holder_id:
             try:
@@ -67,7 +70,7 @@ class LicenseIssuer:
             except Exception as exc:
                 print(f"   Wallet offer failed: {exc}")
 
-        # 6. Veritabanına kaydet
+        # 7. Veritabanına kaydet
         now = datetime.now().isoformat()
         record = {
             **{k: v for k, v in license_data.items() if k != "holder_id"},
@@ -90,8 +93,66 @@ class LicenseIssuer:
         }
 
     # ------------------------------------------------------------------ #
-    # HELPERS
+    # HOOKS / HELPERS
     # ------------------------------------------------------------------ #
+    def _add_redactable_record(self, license_id: str, ipfs_hash: str, document_hash: str):
+        """Redakte edilebilir zincire CID + belge özeti yazar (hata ihracı durdurmaz)."""
+        try:
+            from redactable.chain import RedactableChain
+            b = RedactableChain().add_license_record(license_id, ipfs_hash, document_hash)
+            print(f"   Redactable chain: blok {b['block_number']} ({b['hash'][:18]}...)")
+            return b
+        except Exception as exc:
+            print(f"   Redactable chain kaydı başarısız: {exc}")
+            return None
+
+    # ------------------------------------------------------------------ #
+    # REDACT
+    # ------------------------------------------------------------------ #
+    def redact_document(
+        self,
+        license_id: str,
+        new_pdf_path: str,
+        reason: str,
+        authority_ids=(1, 2, 3, 4, 5),
+    ) -> dict:
+        """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
+        eski CID'i siler. Blok hash'i değişmez."""
+        from redactable.chain import RedactableChain
+
+        info = self.get_license(license_id)
+        if not info:
+            raise KeyError(f"Ruhsat bulunamadı: {license_id}")
+
+        res = self.ipfs.upload_encrypted_document(new_pdf_path, license_id)
+        new_cid, new_doc_hash = res["ipfs_hash"], res["document_hash"]
+
+        try:
+            out = RedactableChain().redact_license_record(
+                license_id, new_cid, new_doc_hash, reason, authority_ids
+            )
+        except Exception:
+            self.ipfs.unpin_and_gc(new_cid)   # onay yoksa yeni yüklemeyi geri al
+            raise
+
+        # Veritabanını güncelle
+        info.update({
+            "ipfs_hash": new_cid,
+            "document_hash": new_doc_hash,
+            "redacted_at": datetime.now().isoformat(),
+        })
+        self._save_record(info)
+
+        # Eski belgeyi IPFS'ten kaldır (başka kayıt kullanmıyorsa)
+        old_cid = out["old_cid"]
+        out["old_cid_removed"] = False
+        if old_cid and old_cid != new_cid and not self._cid_in_use(old_cid):
+            out["old_cid_removed"] = self.ipfs.unpin_and_gc(old_cid)
+        return out
+
+    def _cid_in_use(self, cid: str) -> bool:
+        return any(lic.get("ipfs_hash") == cid for lic in self.list_licenses())
+
     def _save_record(self, data: dict):
         db = self.list_licenses()
         for i, item in enumerate(db):

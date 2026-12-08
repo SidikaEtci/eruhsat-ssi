@@ -160,6 +160,11 @@ async def blockchain_detailed():
     return _serve_html("blockchain_detailed.html")
 
 
+@app.get("/redact", response_class=HTMLResponse)
+async def redact_page():
+    return _serve_html("redact.html")
+
+
 @app.get("/verify/{license_id}", response_class=HTMLResponse)
 async def verify_page(license_id: str):
     return _serve_html("verify.html")
@@ -367,6 +372,129 @@ async def download_pdf_endpoint(license_id: str = Form(...), token: str = Form(.
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Download failed: {exc}") from exc
+
+# ==================== REDACTION (ADMIN) ====================
+
+@app.post("/api/redact")
+def redact_document_endpoint(
+    license_id: str = Form(...),
+    reason: str = Form(""),  # boş olabilir: gerekçeyi kurumlar değerlendirir
+    token: str = Form(...),
+    authority_ids: str = Form("1,2,3,4,5"),
+    pdf_file: UploadFile = File(...),
+):
+    """Belgeyi 3/5 yetkili onayıyla değiştirir; blok hash'i aynı kalır."""
+    user = auth_manager.verify_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges are required")
+    if not pdf_file.filename:
+        raise HTTPException(status_code=400, detail="pdf_file is required")
+    from redactable.consortium import NAMES
+    try:
+        ids = [int(x) for x in authority_ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="authority_ids: ör. 1,3,5")
+    if not ids or any(i not in NAMES for i in ids):
+        raise HTTPException(status_code=400, detail="authority_ids yalnızca 1-5 arası olabilir")
+
+    info = issuer.get_license_info(license_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="License not found")
+
+    new_pdf = config.DOCUMENTS_DIR / f"{license_id}_redacted.pdf"
+    with open(new_pdf, "wb") as file:
+        shutil.copyfileobj(pdf_file.file, file)
+    try:
+        result = issuer.redact_document(license_id, str(new_pdf), reason, ids)
+    except PermissionError as exc:
+        # Eşik sağlanamadı: arayüz her kurumun kararını gösterir
+        raise HTTPException(status_code=403, detail={
+            "message": str(exc), "decisions": getattr(exc, "decisions", []),
+        }) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Redaction failed: {exc}") from exc
+    finally:
+        new_pdf.unlink(missing_ok=True)
+
+    return {"success": True, "redacted_by": user["username"], **result}
+
+
+def _load_chain():
+    try:
+        from redactable.chain import RedactableChain, PK
+    except FileNotFoundError as exc:  # DKG kurulumu yapılmamış
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return RedactableChain(), PK
+
+
+@app.get("/api/authorities")
+def get_authorities():
+    """Konsorsiyumdaki 5 kurum, çevrimiçi durumları ve onay eşiği."""
+    import requests
+    from redactable.consortium import NAMES, port
+
+    _, pk = _load_chain()
+    authorities = []
+    for i, name in NAMES.items():
+        try:
+            online = requests.get(f"http://127.0.0.1:{port(i)}/health", timeout=0.5).ok
+        except requests.RequestException:
+            online = False
+        authorities.append({"id": i, "name": name, "port": port(i), "online": online})
+    return {"authorities": authorities, "threshold": pk.t + 1, "n": pk.n}
+
+
+@app.get("/api/redactable")
+def list_redactable():
+    """Redakte edilebilir zincirde kaydı olan ruhsatlar."""
+    chain, _ = _load_chain()
+    licenses = {l["license_id"]: l for l in issuer.list_licenses()}
+    seen, records = set(), []
+    for b in reversed(chain.blocks):
+        lid = b["data"].get("license_id")
+        if not lid or lid in seen:
+            continue
+        seen.add(lid)
+        lic = licenses.get(lid, {})
+        records.append({
+            "license_id": lid,
+            "business_name": lic.get("business_name", ""),
+            "owner_name": lic.get("owner_name", ""),
+            "block_number": b["block_number"],
+            "has_document": bool(b["data"].get("ipfs_cid")),
+            "redaction_count": len(b.get("redactions", [])),
+        })
+    return {"records": records}
+
+
+@app.get("/api/redactable/{license_id}")
+def get_redactable_record(license_id: str):
+    """Ruhsatın zincir bloğu, düzeltme geçmişi ve zincir bütünlüğü."""
+    chain, pk = _load_chain()
+    idx = chain.find(license_id)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Bu ruhsatın redakte edilebilir zincirde kaydı yok")
+    b = chain.blocks[idx]
+    valid, valid_msg = chain.verify_chain()
+    lic = issuer.get_license_info(license_id) or {}
+    return {
+        "license": {k: lic.get(k) for k in (
+            "license_id", "license_type", "owner_name", "business_name",
+            "region", "address", "issue_date", "expiry_date")},
+        "block": {
+            "block_number": b["block_number"],
+            "timestamp": b["timestamp"],
+            "hash": b["hash"],
+            "previous_hash": b["previous_hash"],
+            "data": b["data"],
+            "redactions": b.get("redactions", []),
+        },
+        "chain": {"valid": valid, "message": valid_msg, "length": len(chain.blocks)},
+        "hash_bits": (pk.N.bit_length() + 7) // 8 * 8,
+    }
+
 
 # ==================== WALLET API ====================
 

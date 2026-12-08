@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Belge Düzeltme (Redaksiyon)</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #ea669d 0%, #fff309 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #2d3748;
+            line-height: 1.5;
+        }
+        .container { max-width: 1100px; margin: 0 auto; }
+
+        .card {
+            background: white;
+            padding: 28px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            margin-bottom: 22px;
+        }
+        .card h2 { color: #667eea; margin-bottom: 6px; font-size: 1.35em; }
+        .card .lead { color: #718096; margin-bottom: 18px; }
+        .step-badge {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 30px; height: 30px; border-radius: 50%;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white; font-weight: 700; margin-right: 8px; font-size: 0.95em;
+        }
+
+        /* Header */
+        .header { text-align: center; }
+        .header h1 { color: #4a3aa8; font-size: 1.9em; }
+        .header .sub { color: #718096; margin-top: 4px; }
+        .nav { margin-top: 14px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+        .nav a {
+            color: #667eea; text-decoration: none; font-weight: 600;
+            padding: 6px 14px; border: 2px solid #e2e8f0; border-radius: 8px;
+        }
+        .nav a:hover { border-color: #667eea; }
+        #userStatus { margin-top: 12px; font-size: 0.95em; color: #4a5568; }
+
+        /* Uyarılar */
+        .alert { padding: 14px 18px; border-radius: 10px; margin-bottom: 16px; border-left: 5px solid; }
+        .alert-warn { background: #fffbeb; border-color: #f59e0b; color: #78350f; }
+        .alert-err { background: #fef2f2; border-color: #dc2626; color: #7f1d1d; }
+        .alert-info { background: #eff6ff; border-color: #3b82f6; color: #1e3a8a; }
+        .alert a { color: inherit; font-weight: 700; }
+
+        /* Tanıtım */
+        .points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 16px 0; }
+        .point { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; }
+        .point .icon { font-size: 1.6em; }
+        .point h3 { font-size: 1em; margin: 6px 0 4px; color: #2d3748; }
+        .point p { font-size: 0.9em; color: #4a5568; }
+        details { margin-top: 10px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px; background: #fafbff; }
+        details summary { cursor: pointer; font-weight: 600; color: #4a3aa8; }
+        details[open] summary { margin-bottom: 10px; }
+        .flow { list-style: none; counter-reset: s; }
+        .flow li { counter-increment: s; position: relative; padding: 6px 0 6px 38px; }
+        .flow li::before {
+            content: counter(s); position: absolute; left: 0; top: 6px;
+            width: 26px; height: 26px; border-radius: 50%; background: #e0e7ff; color: #4338ca;
+            font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 0.85em;
+        }
+        .formula {
+            font-family: 'Consolas', monospace; background: #1e1b4b; color: #e0e7ff;
+            padding: 10px 14px; border-radius: 8px; margin: 8px 0; display: inline-block;
+        }
+
+        /* Form */
+        label.lbl { display: block; font-weight: 600; margin-bottom: 6px; color: #4a5568; }
+        select, textarea, input[type=file] {
+            width: 100%; padding: 11px; border: 2px solid #e2e8f0; border-radius: 8px;
+            font-size: 1em; font-family: inherit; background: white;
+        }
+        select:focus, textarea:focus { outline: none; border-color: #667eea; }
+        .hint { font-size: 0.85em; color: #718096; margin-top: 5px; }
+        .field { margin-bottom: 16px; }
+        .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+        .chip {
+            border: 1px solid #c7d2fe; background: #eef2ff; color: #4338ca; border-radius: 999px;
+            padding: 4px 12px; font-size: 0.85em; cursor: pointer;
+        }
+        .btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white; padding: 14px 28px; border: none; border-radius: 8px;
+            font-size: 1.05em; font-weight: 600; cursor: pointer; width: 100%;
+        }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-small {
+            background: white; color: #667eea; border: 2px solid #c7d2fe; border-radius: 8px;
+            padding: 5px 12px; font-weight: 600; cursor: pointer; font-size: 0.85em;
+        }
+
+        /* Mevcut durum */
+        .kv { display: grid; grid-template-columns: 190px 1fr; gap: 8px 16px; font-size: 0.95em; }
+        .kv .k { color: #718096; }
+        .mono { font-family: 'Consolas', 'Courier New', monospace; font-size: 0.88em; word-break: break-all; }
+        .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8em; font-weight: 700; }
+        .tag-ok { background: #dcfce7; color: #166534; }
+        .tag-bad { background: #fee2e2; color: #991b1b; }
+        .tag-change { background: #fef3c7; color: #92400e; }
+        .tag-muted { background: #edf2f7; color: #4a5568; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9em; margin-top: 8px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #edf2f7; vertical-align: top; }
+        th { color: #718096; font-weight: 600; background: #f7fafc; }
+
+        /* Kurumlar */
+        .threshold {
+            display: flex; align-items: center; gap: 16px; background: #1e1b4b; color: white;
+            border-radius: 12px; padding: 14px 18px; margin-bottom: 14px;
+        }
+        .threshold .big { font-size: 2.2em; font-weight: 800; color: #fbbf24; line-height: 1; }
+        .auths { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+        .auth {
+            border: 2px solid #e2e8f0; border-radius: 12px; padding: 14px; cursor: pointer;
+            display: flex; flex-direction: column; gap: 6px; transition: border-color .15s, background .15s;
+        }
+        .auth.selected { border-color: #667eea; background: #f5f3ff; }
+        .auth.offline { opacity: 0.6; }
+        .auth .top { display: flex; justify-content: space-between; align-items: center; }
+        .auth .num { font-weight: 800; color: #667eea; }
+        .auth .name { font-weight: 600; font-size: 0.95em; }
+        .auth .meta { font-size: 0.8em; color: #718096; }
+        .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .dot-on { background: #22c55e; }
+        .dot-off { background: #ef4444; }
+        #selCount { margin-top: 12px; font-weight: 600; }
+
+        /* Sonuç */
+        .spinner {
+            width: 42px; height: 42px; border: 4px solid #e0e7ff; border-top-color: #667eea;
+            border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 12px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        #progress { display: none; text-align: center; padding: 10px 0 4px; color: #4a5568; }
+        .banner { border-radius: 12px; padding: 18px 20px; margin-bottom: 18px; }
+        .banner h3 { font-size: 1.3em; margin-bottom: 4px; }
+        .banner-ok { background: linear-gradient(135deg, #dcfce7, #bbf7d0); color: #14532d; }
+        .banner-bad { background: linear-gradient(135deg, #fee2e2, #fecaca); color: #7f1d1d; }
+        .timeline { list-style: none; margin: 6px 0 16px; }
+        .timeline li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px dashed #e2e8f0; }
+        .timeline .ic { font-size: 1.2em; width: 26px; text-align: center; flex-shrink: 0; }
+        .decisions { margin: 6px 0 0 0; }
+        .decision { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; font-size: 0.92em; }
+        .compare td:first-child { color: #718096; width: 170px; }
+        .same-big {
+            display: inline-block; background: #16a34a; color: white; font-weight: 800;
+            padding: 4px 12px; border-radius: 8px; letter-spacing: .5px;
+        }
+        .explain { background: #f5f3ff; border-radius: 10px; padding: 14px 16px; margin-top: 16px; color: #3730a3; }
+        h4 { margin: 16px 0 6px; color: #2d3748; }
+
+        @media (max-width: 760px) {
+            .points { grid-template-columns: 1fr; }
+            .kv { grid-template-columns: 1fr; gap: 2px; }
+            .kv .k { margin-top: 8px; }
+            .threshold { flex-direction: column; align-items: flex-start; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+
+    <!-- Başlık -->
+    <div class="card header">
+        <h1>Belge Düzeltme (Redaksiyon)</h1>
+        <p class="sub">Konya Büyükşehir Belediyesi E-Ruhsat · Eşikli Chameleon Hash · 5 kurumdan 3 onay</p>
+        <div class="nav">
+            <a href="/">← Ana Sayfa</a>
+            <a href="/ipfs_explorer.html" target="_blank">IPFS Explorer</a>
+            <a href="/blockchain_explorer.html" target="_blank">Blockchain Explorer</a>
+        </div>
+        <div id="userStatus"></div>
+    </div>
+
+    <div id="authAlert"></div>
+
+    <!-- Tanıtım -->
+    <div class="card">
+        <h2>Bu ekran ne işe yarar?</h2>
+        <p class="lead">
+            Blokzincire yazılan kayıtlar normalde değiştirilemez. Bu güven sağlar ama bir sorun da yaratır:
+            ruhsata yanlış bilgi girildiyse ya da <strong>KVKK</strong> gereği kişisel verinin silinmesi gerekiyorsa
+            kayıt sonsuza kadar öyle kalır. Bu ekran, hatalı belgeyi <strong>zinciri kırmadan</strong> ve
+            <strong>tek bir kişinin yetkisine bırakmadan</strong> düzeltir.
+        </p>
+        <div class="points">
+            <div class="point">
+                <div class="icon">🔗</div>
+                <h3>Blok hash'i değişmez</h3>
+                <p>Belge değişse de bloğun hash'i aynı kalır. Bu yüzden sonraki bloklar ve zincir geçerliliğini korur.</p>
+            </div>
+            <div class="point">
+                <div class="icon">🏛️</div>
+                <h3>Tek kişi değiştiremez</h3>
+                <p>Gizli anahtar 5 kuruma paylaştırılmıştır. En az 3 kurum onay vermeden düzeltme yapılamaz; admin dahil.</p>
+            </div>
+            <div class="point">
+                <div class="icon">🗑️</div>
+                <h3>Eski belge silinir</h3>
+                <p>Hatalı belge IPFS'ten kaldırılır. Zincirde yalnızca ne zaman, neden ve kimin onayıyla düzeltildiği kalır.</p>
+            </div>
+        </div>
+        <details>
+            <summary>Düzeltme adım adım nasıl yapılıyor?</summary>
+            <ol class="flow">
+                <li>Admin yeni (doğru) belgeyi ve <strong>düzeltme gerekçesini</strong> girer.</li>
+                <li>Yeni belge şifrelenir ve IPFS'e yüklenir; yeni bir adres (CID) oluşur.</li>
+                <li>Talep sırayla kurumlara gider. Her kurum kaydın zincirdekiyle uyuştuğunu ve gerekçeyi kontrol eder,
+                    onaylarsa kendi anahtar payıyla bir <strong>kısmi pay</strong> üretir (doğruluğu sıfır bilgi kanıtıyla kontrol edilir).</li>
+                <li><strong>3 geçerli pay</strong> toplanınca birleştirilir ve bloğun yeni “rastgelelik” değeri (r′) hesaplanır.
+                    Yeni içerik + r′, <strong>aynı hash'i</strong> verir.</li>
+                <li>Zincir güncellenir, bütünlüğü yeniden doğrulanır ve eski belge IPFS'ten silinir.</li>
+            </ol>
+            <p class="hint">3 onay toplanamazsa hiçbir şey değişmez; yüklenen yeni belge de geri silinir.</p>
+        </details>
+        <details>
+            <summary>Chameleon hash nedir? (kısa teknik açıklama)</summary>
+            <p>Normal hash fonksiyonlarında aynı hash'i veren başka bir içerik bulmak imkânsızdır. Chameleon hash'te ise
+                bir <strong>gizli anahtar (trapdoor)</strong> bilinirse bu mümkündür:</p>
+            <div class="formula">h = H(m) · rᵉ mod N</div>
+            <p>Burada <em>m</em> blok içeriği, <em>r</em> rastgelelik değeri, <em>N</em> 2048 bitlik RSA modülüdür.
+                Anahtarı bilen biri yeni içerik <em>m′</em> için öyle bir <em>r′</em> hesaplayabilir ki
+                H(m′)·r′ᵉ = h olur. Anahtar <strong>Shamir gizli paylaşımı</strong> ile 5 kuruma bölündüğü için
+                hiçbir kurum tek başına bunu yapamaz; anahtarın kendisi de hiçbir zaman tek bir yerde yeniden oluşturulmaz.</p>
+        </details>
+    </div>
+
+    <!-- 1. Ruhsat seçimi -->
+    <div class="card">
+        <h2><span class="step-badge">1</span>Düzeltilecek ruhsatı seçin</h2>
+        <p class="lead">Yalnızca redakte edilebilir zincirde kaydı olan ruhsatlar listelenir.</p>
+        <div class="field">
+            <select id="licenseSelect"><option value="">Yükleniyor…</option></select>
+        </div>
+        <div id="currentState"></div>
+    </div>
+
+    <!-- 2. Kurumlar -->
+    <div class="card">
+        <h2><span class="step-badge">2</span>Onay verecek kurumlar</h2>
+        <p class="lead">Talep, seçili kurumlara sırayla gönderilir. Yeterli onay toplanınca sistem durur ve kalan kurumlara sormaz.</p>
+        <div class="threshold">
+            <div class="big" id="thresholdBig">3/5</div>
+            <div>
+                <div style="font-weight:700">Onay eşiği</div>
+                <div style="opacity:.85;font-size:.92em">Gizli anahtar bu 5 kurum arasında paylaştırılmıştır.
+                    Düzeltme için en az <span id="thresholdText">3</span> kurumun kısmi payı gerekir.</div>
+            </div>
+        </div>
+        <div class="auths" id="authList"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div id="selCount"></div>
+            <button class="btn-small" onclick="loadAuthorities()">Durumu yenile</button>
+        </div>
+    </div>
+
+    <!-- 3. Talep -->
+    <div class="card">
+        <h2><span class="step-badge">3</span>Düzeltme talebi</h2>
+        <p class="lead">Doğru belgeyi yükleyin ve düzeltmenin nedenini yazın. Gerekçe kurumlara iletilir ve kalıcı olarak kayda geçer.</p>
+        <form id="redactForm">
+            <div class="field">
+                <label class="lbl" for="pdfFile">Yeni (düzeltilmiş) belge — PDF</label>
+                <input type="file" id="pdfFile" accept=".pdf" required>
+            </div>
+            <div class="field">
+                <label class="lbl" for="reason">Düzeltme gerekçesi</label>
+                <textarea id="reason" rows="3" placeholder="Ör. Ruhsattaki adres hatalı girilmiş, tapu kaydına göre düzeltildi."></textarea>
+                <div class="chips">
+                    <span class="chip" data-reason="Adres hatası: tapu kaydına göre düzeltildi">Adres hatası</span>
+                    <span class="chip" data-reason="KVKK kapsamında kişisel verinin silinmesi talebi">KVKK silme talebi</span>
+                    <span class="chip" data-reason="İşletme unvanı yanlış yazılmış, ticaret sicil kaydına göre düzeltildi">Unvan hatası</span>
+                </div>
+                <div class="hint">Kurumlar gerekçesiz (5 karakterden kısa) talepleri reddeder.</div>
+            </div>
+            <button type="submit" class="btn" id="submitBtn">Kurumlara onaya gönder ve düzelt</button>
+        </form>
+
+        <details>
+            <summary>Sunum için deneme senaryoları</summary>
+            <table>
+                <tr><th>Senaryo</th><th>Nasıl denenir</th><th>Beklenen sonuç</th></tr>
+                <tr><td>Gerekçesiz talep</td><td>Gerekçeyi boş bırakın</td><td>Kurumların hepsi reddeder, hiçbir şey değişmez</td></tr>
+                <tr><td>Eşiğin altında onay</td><td>Adım 2'de yalnızca 2 kurum seçin</td><td>“Yetersiz onay (2/3)”, hiçbir şey değişmez</td></tr>
+                <tr><td>Bir kurum çevrimdışı</td><td>Bir kurum servisini kapatın, 5'ini de seçin</td><td>O kurum “ulaşılamadı” görünür, diğerleriyle 3 onay tamamlanır</td></tr>
+                <tr><td>Geçerli düzeltme</td><td>Gerekçe yazın, en az 3 kurum seçin</td><td>Belge değişir, <strong>blok hash'i aynı kalır</strong></td></tr>
+            </table>
+        </details>
+
+        <div id="progress">
+            <div class="spinner"></div>
+            <div><strong>İşlem sürüyor…</strong></div>
+            <div class="hint">Yeni belge şifrelenip IPFS'e yükleniyor ve kurumlardan sırayla onay isteniyor. Birkaç saniye sürebilir.</div>
+        </div>
+    </div>
+
+    <!-- Sonuç -->
+    <div class="card" id="resultCard" style="display:none">
+        <h2>Sonuç</h2>
+        <div id="result"></div>
+    </div>
+</div>
+
+<script>
+let authorities = [];      // [{id, name, port, online}]
+let threshold = 3;
+let selected = new Set([1, 2, 3, 4, 5]);
+let current = null;        // seçili ruhsatın /api/redactable/{id} yanıtı
+
+const token = localStorage.getItem('auth_token');
+const user = JSON.parse(localStorage.getItem('user') || 'null');
+const isAdmin = !!(token && user && user.role === 'admin');
+
+function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function short(h, a = 18, b = 10) {
+    h = String(h || '');
+    return h.length > a + b + 1 ? `${h.slice(0, a)}…${h.slice(-b)}` : h;
+}
+function fullValue(v) {
+    // Uzun değerin kısası + tamamını açan bağlantı
+    if (!v) return '<span class="tag tag-muted">yok</span>';
+    if (String(v).length <= 40) return `<span class="mono">${esc(v)}</span>`;
+    return `<details style="border:none;padding:0;margin:0;background:none"><summary class="mono" style="font-weight:400;color:#2d3748">${esc(short(v))} <span class="hint">(tamamı)</span></summary><div class="mono">${esc(v)}</div></details>`;
+}
+function authName(id) {
+    const a = authorities.find(x => x.id === id);
+    return a ? a.name : `Kurum ${id}`;
+}
+function fmtTime(t) {
+    try { return new Date(t).toLocaleString('tr-TR'); } catch { return t; }
+}
+
+// ── Oturum ───────────────────────────────────────────────────────────
+function renderAuth() {
+    const status = document.getElementById('userStatus');
+    const alertBox = document.getElementById('authAlert');
+    const loginUrl = '/login.html?next=' + encodeURIComponent('/redact');
+    if (isAdmin) {
+        status.innerHTML = `Giriş yapan: <strong>${esc(user.name)}</strong> (Yönetici)`;
+        return;
+    }
+    status.innerHTML = `<a href="${loginUrl}">Giriş yap</a>`;
+    const msg = user
+        ? `Bu işlem yalnızca <strong>yönetici (admin)</strong> tarafından yapılabilir. Şu an <strong>${esc(user.name)}</strong> olarak giriş yapılmış. <a href="${loginUrl}">Admin olarak giriş yapın</a>.`
+        : `Düzeltme talebi göndermek için <a href="${loginUrl}">yönetici (admin) olarak giriş yapın</a>. Sayfayı incelemek için girişe gerek yoktur.`;
+    alertBox.innerHTML = `<div class="alert alert-warn">${msg}</div>`;
+    document.getElementById('submitBtn').disabled = true;
+}
+
+// ── Kurumlar ─────────────────────────────────────────────────────────
+async function loadAuthorities() {
+    const list = document.getElementById('authList');
+    try {
+        const res = await fetch('/api/authorities');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Kurum bilgisi alınamadı');
+        authorities = data.authorities;
+        threshold = data.threshold;
+        document.getElementById('thresholdBig').textContent = `${data.threshold}/${data.n}`;
+        document.getElementById('thresholdText').textContent = data.threshold;
+        renderAuthorities();
+    } catch (e) {
+        list.innerHTML = `<div class="alert alert-err">${esc(e.message)}</div>`;
+    }
+}
+
+function renderAuthorities() {
+    const list = document.getElementById('authList');
+    list.innerHTML = authorities.map(a => `
+        <div class="auth ${selected.has(a.id) ? 'selected' : ''} ${a.online ? '' : 'offline'}" onclick="toggleAuth(${a.id})">
+            <div class="top">
+                <span class="num">Kurum ${a.id}</span>
+                <input type="checkbox" ${selected.has(a.id) ? 'checked' : ''} onclick="event.stopPropagation();toggleAuth(${a.id})">
+            </div>
+            <div class="name">${esc(a.name)}</div>
+            <div class="meta"><span class="dot ${a.online ? 'dot-on' : 'dot-off'}"></span>${a.online ? 'Çevrimiçi' : 'Çevrimdışı'} · port ${a.port}</div>
+        </div>`).join('');
+    const n = selected.size;
+    const onlineSel = authorities.filter(a => selected.has(a.id) && a.online).length;
+    const el = document.getElementById('selCount');
+    if (n < threshold) {
+        el.innerHTML = `<span style="color:#b45309">⚠ ${n} kurum seçili — eşik (${threshold}) sağlanamaz, talep reddedilecek. (Denemek için kullanabilirsiniz.)</span>`;
+    } else if (onlineSel < threshold) {
+        el.innerHTML = `<span style="color:#b45309">⚠ Seçili kurumlardan yalnızca ${onlineSel} tanesi çevrimiçi — eşik sağlanamayabilir.</span>`;
+    } else {
+        el.innerHTML = `<span style="color:#15803d">✓ ${n} kurum seçili (${onlineSel} çevrimiçi) — eşik sağlanabilir.</span>`;
+    }
+}
+
+function toggleAuth(id) {
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    renderAuthorities();
+}
+
+// ── Ruhsat listesi ve mevcut durum ───────────────────────────────────
+async function loadLicenses(keep) {
+    const sel = document.getElementById('licenseSelect');
+    try {
+        const res = await fetch('/api/redactable');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Liste alınamadı');
+        if (!data.records.length) {
+            sel.innerHTML = '<option value="">Kayıt yok — önce ana sayfadan PDF ile ruhsat verin</option>';
+            return;
+        }
+        sel.innerHTML = '<option value="">Ruhsat seçin…</option>' + data.records.map(r => `
+            <option value="${esc(r.license_id)}">${esc(r.license_id)} — ${esc(r.business_name || 'İşletme adı yok')}${r.redaction_count ? ` (${r.redaction_count} düzeltme)` : ''}${r.has_document ? '' : ' [belge yok]'}</option>`).join('');
+        const want = keep || new URLSearchParams(location.search).get('license');
+        if (want && data.records.some(r => r.license_id === want)) {
+            sel.value = want;
+            await loadCurrent(want);
+        }
+    } catch (e) {
+        sel.innerHTML = `<option value="">${esc(e.message)}</option>`;
+    }
+}
+
+async function loadCurrent(licenseId) {
+    const box = document.getElementById('currentState');
+    current = null;
+    if (!licenseId) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="hint">Yükleniyor…</p>';
+    const res = await fetch(`/api/redactable/${encodeURIComponent(licenseId)}`);
+    const data = await res.json();
+    if (!res.ok) { box.innerHTML = `<div class="alert alert-err">${esc(data.detail)}</div>`; return; }
+    current = data;
+    const L = data.license, B = data.block;
+    const history = B.redactions.length
+        ? `<table><tr><th>Zaman</th><th>Gerekçe</th><th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
+            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}</td><td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
+        : '<p class="hint">Bu kayıt henüz hiç düzeltilmedi.</p>';
+    box.innerHTML = `
+        <h4>Ruhsat</h4>
+        <div class="kv">
+            <div class="k">İşletme</div><div>${esc(L.business_name || '—')} (${esc(L.license_type || '—')})</div>
+            <div class="k">İşletme sahibi</div><div>${esc(L.owner_name || '—')}</div>
+            <div class="k">İlçe / adres</div><div>${esc(L.region || '—')} — ${esc(L.address || '—')}</div>
+        </div>
+        <h4>Zincirdeki kayıt (blok #${B.block_number})</h4>
+        <div class="kv">
+            <div class="k">Blok hash'i</div><div>${fullValue(B.hash)} <div class="hint">${data.hash_bits} bitlik chameleon hash</div></div>
+            <div class="k">Belge adresi (IPFS CID)</div><div>${fullValue(B.data.ipfs_cid)}</div>
+            <div class="k">Belge özeti (SHA-256)</div><div>${fullValue(B.data.document_hash)}</div>
+            <div class="k">Zincir bütünlüğü</div><div><span class="tag ${data.chain.valid ? 'tag-ok' : 'tag-bad'}">${data.chain.valid ? '✓ Geçerli' : '✗ ' + esc(data.chain.message)}</span> <span class="hint">(${data.chain.length} blok kontrol edildi)</span></div>
+        </div>
+        <div class="alert alert-info" style="margin-top:14px">Zincirde kişisel veri yok: yalnızca belgenin <strong>adresi</strong> ve <strong>özeti</strong> tutuluyor. Belgenin kendisi şifreli olarak IPFS'te.</div>
+        <h4>Düzeltme geçmişi</h4>
+        ${history}`;
+    if (!B.data.ipfs_cid) {
+        box.innerHTML += '<div class="alert alert-warn" style="margin-top:12px">Bu ruhsat PDF olmadan verilmiş. Düzeltme yapılabilir; yeni belge eklenmiş olur.</div>';
+    }
+}
+
+// ── Talep gönderme ───────────────────────────────────────────────────
+async function submitRedaction(e) {
+    e.preventDefault();
+    if (!isAdmin) return;
+    if (!current) { alert('Önce Adım 1\'de bir ruhsat seçin.'); return; }
+    const file = document.getElementById('pdfFile').files[0];
+    if (!file) { alert('Yeni belgeyi (PDF) seçin.'); return; }
+    if (!selected.size) { alert('Adım 2\'de en az bir kurum seçin.'); return; }
+
+    const before = {
+        hash: current.block.hash,
+        cid: current.block.data.ipfs_cid,
+        doc: current.block.data.document_hash,
+        valid: current.chain.valid,
+    };
+    const ids = [...selected].sort((a, b) => a - b);
+    const form = new FormData();
+    form.append('license_id', current.license.license_id);
+    form.append('reason', document.getElementById('reason').value);
+    form.append('token', token);
+    form.append('authority_ids', ids.join(','));
+    form.append('pdf_file', file);
+
+    const btn = document.getElementById('submitBtn');
+    btn.disabled = true;
+    document.getElementById('progress').style.display = 'block';
+    document.getElementById('resultCard').style.display = 'none';
+    try {
+        const res = await fetch('/api/redact', { method: 'POST', body: form });
+        const data = await res.json();
+        if (res.ok) {
+            renderSuccess(data, before, ids);
+            await loadLicenses(current.license.license_id);
+        } else if (res.status === 403 && data.detail && data.detail.decisions) {
+            renderDenied(data.detail, ids);
+        } else if (res.status === 401) {
+            renderError('Oturum süresi dolmuş. Lütfen tekrar giriş yapın.', true);
+        } else {
+            renderError(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
+        }
+    } catch (err) {
+        renderError('Sunucuya ulaşılamadı: ' + err.message);
+    } finally {
+        btn.disabled = false;
+        document.getElementById('progress').style.display = 'none';
+        document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth' });
+    }
+}
+
+const STATUS = {
+    approved:     ['✅', 'Onayladı', 'tag-ok'],
+    rejected:     ['❌', 'Reddetti', 'tag-bad'],
+    unreachable:  ['⚠️', 'Ulaşılamadı', 'tag-change'],
+    skipped:      ['⏭️', 'Sorulmadı', 'tag-muted'],
+    not_selected: ['➖', 'Seçilmedi', 'tag-muted'],
+};
+
+function renderDecisions(decisions, ids) {
+    const map = Object.fromEntries((decisions || []).map(d => [d.id, d]));
+    return '<div class="decisions">' + authorities.map(a => {
+        const d = map[a.id] || (ids.includes(a.id)
+            ? { status: 'skipped', detail: '' }
+            : { status: 'not_selected', detail: 'Bu talep için seçilmedi' });
+        const [ic, label, cls] = STATUS[d.status] || ['•', d.status, 'tag-muted'];
+        return `<div class="decision"><span>${ic}</span><span style="min-width:0;flex:1"><strong>${esc(a.name)}</strong>
+            <span class="tag ${cls}">${label}</span> <span class="hint">${esc(d.detail || '')}</span></span></div>`;
+    }).join('') + '</div>';
+}
+
+function show(html) {
+    document.getElementById('result').innerHTML = html;
+    document.getElementById('resultCard').style.display = 'block';
+}
+
+function renderSuccess(r, before, ids) {
+    const approvedNames = r.approved_by.map(authName);
+    const hashSame = r.hash === before.hash;
+    show(`
+        <div class="banner banner-ok">
+            <h3>✓ Belge düzeltildi — blok hash'i ${hashSame ? 'DEĞİŞMEDİ' : 'değişti (beklenmiyordu!)'}</h3>
+            <div>${approvedNames.length} kurumun onayıyla düzeltme yapıldı: ${approvedNames.map(esc).join(', ')}.</div>
+        </div>
+
+        <h4>Ne oldu? (adım adım)</h4>
+        <ul class="timeline">
+            <li><span class="ic">✅</span><div><strong>Yeni belge şifrelendi ve IPFS'e yüklendi.</strong><div class="hint">Yeni adres: <span class="mono">${esc(short(r.new_cid, 14, 8))}</span></div></div></li>
+            <li><span class="ic">✅</span><div><strong>Kurumlardan onay istendi.</strong>${renderDecisions(r.decisions, ids)}</div></li>
+            <li><span class="ic">✅</span><div><strong>${r.approved_by.length} kısmi pay birleştirildi.</strong><div class="hint">Her payın doğruluğu sıfır bilgi kanıtıyla kontrol edildi; birleşen paylardan yeni rastgelelik değeri (r′) hesaplandı. Gizli anahtar hiçbir yerde yeniden oluşturulmadı.</div></div></li>
+            <li><span class="ic">${r.chain_valid ? '✅' : '❌'}</span><div><strong>Zincir güncellendi ve yeniden doğrulandı:</strong> ${r.chain_valid ? 'bütünlük geçerli.' : esc(r.chain_message)}</div></li>
+            <li><span class="ic">${r.old_cid_removed ? '✅' : '⚠️'}</span><div><strong>${r.old_cid_removed ? 'Eski (hatalı) belge IPFS\'ten silindi.' : 'Eski belge IPFS\'ten silinmedi.'}</strong><div class="hint">${r.old_cid_removed ? 'Pin kaldırıldı ve çöp toplama çalıştırıldı; bu düğümde eski belgeye artık erişilemez.' : (r.old_cid ? 'Eski CID başka bir kayıt tarafından kullanılıyor olabilir.' : 'Bu ruhsatın daha önce belgesi yoktu.')}</div></div></li>
+        </ul>
+
+        <h4>Önce / sonra</h4>
+        <table class="compare">
+            <tr><th></th><th>Önce</th><th>Sonra</th><th></th></tr>
+            <tr><td>Blok hash'i</td><td class="mono">${esc(short(before.hash))}</td><td class="mono">${esc(short(r.hash))}</td>
+                <td>${hashSame ? '<span class="same-big">AYNI</span>' : '<span class="tag tag-bad">FARKLI</span>'}</td></tr>
+            <tr><td>Belge adresi (CID)</td><td class="mono">${esc(short(before.cid, 14, 8)) || '—'}</td><td class="mono">${esc(short(r.new_cid, 14, 8))}</td>
+                <td><span class="tag tag-change">DEĞİŞTİ</span></td></tr>
+            <tr><td>Belge özeti</td><td class="mono">${esc(short(before.doc, 14, 8)) || '—'}</td><td class="mono">${esc(short(r.new_document_hash, 14, 8))}</td>
+                <td><span class="tag tag-change">DEĞİŞTİ</span></td></tr>
+            <tr><td>Zincir bütünlüğü</td><td>${before.valid ? '✓ Geçerli' : '✗'}</td><td>${r.chain_valid ? '✓ Geçerli' : '✗'}</td>
+                <td><span class="tag ${r.chain_valid ? 'tag-ok' : 'tag-bad'}">${r.chain_valid ? 'KORUNDU' : 'BOZULDU'}</span></td></tr>
+        </table>
+
+        <div class="explain">
+            <strong>Neden önemli?</strong> Belgenin içeriği (ve dolayısıyla bloğun içeriği) değişti, ama bloğun hash'i aynı kaldı.
+            Normal bir blokzincirde bu imkânsızdır: içerik değişince hash değişir ve sonraki tüm bloklarla bağ kopar.
+            Burada ise 3 kurumun ortak onayıyla hesaplanan yeni r′ değeri sayesinde zincir kırılmadan düzeltme yapıldı.
+            Düzeltme gizli de değil: gerekçe, zaman ve onaylayan kurumlar kalıcı olarak kayda geçti (yukarıdaki “Düzeltme geçmişi”).
+        </div>`);
+}
+
+function renderDenied(detail, ids) {
+    const approved = (detail.decisions || []).filter(d => d.status === 'approved').length;
+    show(`
+        <div class="banner banner-bad">
+            <h3>✗ Talep reddedildi — hiçbir şey değişmedi</h3>
+            <div>En az <strong>${threshold}</strong> onay gerekiyordu, <strong>${approved}</strong> onay alındı.</div>
+        </div>
+        <h4>Kurumların kararları</h4>
+        ${renderDecisions(detail.decisions, ids)}
+        <div class="explain">
+            Eşik sağlanamadığı için kısmi paylar birleştirilemedi; bloğun içeriği, hash'i ve belge adresi aynen duruyor.
+            Bu talep için IPFS'e yüklenen yeni belge de geri silindi. Yani yetkisiz ya da yeterince desteklenmeyen bir
+            düzeltme, admin tarafından bile yapılamaz.
+        </div>`);
+}
+
+function renderError(msg, relogin) {
+    const link = relogin ? ` <a href="/login.html?next=${encodeURIComponent('/redact')}">Giriş yap</a>` : '';
+    show(`<div class="alert alert-err">${esc(msg)}${link}</div>`);
+}
+
+// ── Başlat ───────────────────────────────────────────────────────────
+document.getElementById('licenseSelect').addEventListener('change', e => loadCurrent(e.target.value));
+document.getElementById('redactForm').addEventListener('submit', submitRedaction);
+document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    document.getElementById('reason').value = c.dataset.reason;
+}));
+renderAuth();
+loadAuthorities().then(() => loadLicenses());
+</script>
+</body>
+</html>

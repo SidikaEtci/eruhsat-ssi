@@ -115,3 +115,16 @@ class IPFSManager:
 
         finally:
             temp_encrypted.unlink(missing_ok=True)
+
+    def unpin_and_gc(self, ipfs_hash: str) -> bool:
+        """Eski CID'i pinden çıkar ve yerel çöp toplamayı çalıştır."""
+        try:
+            self.client.pin.rm(ipfs_hash)
+        except Exception as e:
+            print(f"   Unpin failed: {e}")
+            return False
+        try:
+            self.client.repo.gc()
+        except Exception as e:
+            print(f"   GC failed: {e}")
+        return True
