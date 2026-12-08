@@ -1,9 +1,9 @@
 """
-Aries-style Digital Wallet service for e-Ruhsat SSI platform.
+Digital Wallet service for e-Ruhsat SSI platform.
 
 Architecture
 ────────────
-- Holder identity  = Aries holder id (prefer DID format)
+- Holder identity  = holder id (Ethereum/MetaMask address or DID)
 - Holder DID       = provided DID or derived local DID
 - VC issuance      = municipality signs with Ed25519 (existing flow)
 - VP presentation  = one-time backend-minted presentation token
@@ -45,14 +45,14 @@ def _holder_did(holder_id: str) -> str:
 # ── Wallet Service ────────────────────────────────────────────────────────────
 
 class WalletService:
-    """Manages Aries-style citizen wallets for the e-Ruhsat platform."""
+    """Manages citizen wallets for the e-Ruhsat platform."""
 
     # ── Register / Lookup ─────────────────────────────────────────────────────
 
     def register_wallet(self, holder_id: str, display_name: str = "") -> dict:
         """
         Register a holder wallet on the backend.
-        Holder id should typically be a DID from an Aries wallet.
+        Holder id is typically the citizen's Ethereum address or a DID.
         """
         hid = _normalize(holder_id)
         existing = get_wallet(hid)
@@ -68,7 +68,7 @@ class WalletService:
         wallet_data = {
             "holder_id": hid,
             "did": _holder_did(hid),
-            "display_name": display_name or f"Aries Holder {hid[:10]}…",
+            "display_name": display_name or f"Holder {hid[:10]}…",
             "credentials": [],
             "pending_offers": [],
             "created_at": datetime.now().isoformat() + "Z",
@@ -148,8 +148,8 @@ class WalletService:
 
     def create_challenge(self, holder_id: str, license_id: str) -> dict:
         """
-        Generate a one-time Aries-style presentation challenge.
-        Returns a short-lived presentation token for QR transfer.
+        Generate a one-time presentation challenge.
+        Returns a short-lived presentation token shown to the inspector.
         """
         hid = _normalize(holder_id)
         credential = get_credential(hid, license_id)
@@ -174,7 +174,7 @@ class WalletService:
             "expires_at": expires_at,
         }
 
-    # ── Verify Presentation (step 2 — after MetaMask signs) ───────────────────
+    # ── Verify Presentation (step 2) ──────────────────────────────────────────
 
     def verify_presentation(
         self,
@@ -183,7 +183,7 @@ class WalletService:
         presentation_token: str,
     ) -> dict:
         """
-        Verify an Aries-style Verifiable Presentation.
+        Verify a Verifiable Presentation.
 
         Checks:
           1. Challenge exists and has not been used before (anti-replay)
@@ -199,7 +199,7 @@ class WalletService:
             return {
                 "valid": False,
                 "reason": "challenge_invalid",
-                "message": "This QR code has already been used or does not exist.",
+                "message": "This presentation code has already been used or does not exist.",
             }
 
         # 2. Expiry check
@@ -210,7 +210,7 @@ class WalletService:
             return {
                 "valid": False,
                 "reason": "challenge_expired",
-                "message": "This QR code has expired. Please generate a new one.",
+                "message": "This presentation code has expired. Please generate a new one.",
             }
 
         # 3. Holder id must match the one challenge was created for
@@ -246,7 +246,7 @@ class WalletService:
         subject = credential.get("credentialSubject", {})
         return {
             "valid": True,
-            "message": "License verified successfully via Aries wallet.",
+            "message": "License verified successfully via digital wallet.",
             "holder_id": hid,
             "holder_did": _holder_did(hid),
             "license": {
@@ -263,7 +263,6 @@ class WalletService:
 
     def _verify_vc(self, vc: dict) -> dict:
         """Re-verify the municipality's Ed25519 signature on an embedded VC."""
-        from cities import get_city
         from utils.crypto import CryptoManager
 
         try:
@@ -272,11 +271,10 @@ class WalletService:
                 return {"valid": False, "reason": "no_vc_proof",
                         "message": "VC has no proof block."}
 
-            city_slug = vc.get("credentialSubject", {}).get("citySlug", config.CITY_SLUG)
-            city = get_city(city_slug)
-            _, public_key = CryptoManager.generate_keypair(seed=city["issuer_seed"])
+            _, public_key = CryptoManager.generate_keypair(seed=config.ISSUER_SEED)
 
-            vc_copy = {k: v for k, v in vc.items() if k != "proof"}
+            # stored_at cüzdana kabulde eklenir, imzalı içeriğe dahil değil
+            vc_copy = {k: v for k, v in vc.items() if k not in ("proof", "stored_at")}
             canonical = json.dumps(vc_copy, sort_keys=True, ensure_ascii=False)
 
             if not CryptoManager.verify_signature(canonical, proof["proofValue"], public_key):

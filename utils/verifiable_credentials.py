@@ -7,20 +7,17 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Tuple
 
 import config
-from cities import get_city
 from utils.crypto import CryptoManager
 
 
 class VerifiableCredentialManager:
-    """Creates and verifies W3C Verifiable Credentials per municipality."""
+    """Creates and verifies W3C Verifiable Credentials for the municipality."""
 
-    def __init__(self, city_slug: str | None = None):
-        self.city_slug = config.resolve_city_slug(city_slug=city_slug)
-        self.city = get_city(self.city_slug)
+    def __init__(self):
         self.private_key, self.public_key = CryptoManager.generate_keypair(
-            seed=self.city["issuer_seed"]
+            seed=config.ISSUER_SEED
         )
-        self.issuer_did = self.city["issuer_did"]
+        self.issuer_did = config.ISSUER_DID
 
     def create_credential(self, license_data: dict) -> dict:
         holder_did = self._create_holder_did(license_data["citizen_id"])
@@ -30,8 +27,7 @@ class VerifiableCredentialManager:
             "licenseId": license_data["license_id"],
             "licenseType": license_data["license_type"],
             "businessName": license_data.get("business_name"),
-            "city": self.city["name"],
-            "citySlug": self.city_slug,
+            "city": config.CITY_NAME,
             "region": license_data["region"],
             "address": license_data.get("address"),
             "validFrom": license_data["issue_date"],
@@ -41,12 +37,12 @@ class VerifiableCredentialManager:
         credential = {
             "@context": [
                 "https://www.w3.org/2018/credentials/v1",
-                self.city["credential_context"],
+                config.CREDENTIAL_CONTEXT,
             ],
             "type": ["VerifiableCredential", "LicenseCredential"],
             "issuer": {
                 "id": self.issuer_did,
-                "name": self.city["issuer_name"],
+                "name": config.ISSUER_NAME,
             },
             "issuanceDate": datetime.now().isoformat() + "Z",
             "expirationDate": (datetime.now() + timedelta(days=365)).isoformat() + "Z",
@@ -57,7 +53,7 @@ class VerifiableCredentialManager:
 
     def _create_holder_did(self, citizen_id: str) -> str:
         hashed = hashlib.sha256(citizen_id.encode()).hexdigest()[:16]
-        return f"did:indy:tr:{self.city_slug}:{hashed}"
+        return f"{config.DID_PREFIX}:holders:{hashed}"
 
     def _create_proof(self, credential: dict) -> dict:
         canonical = json.dumps(credential, sort_keys=True, ensure_ascii=False)

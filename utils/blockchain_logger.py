@@ -9,16 +9,14 @@ import config
 
 
 class BlockchainLogger:
-    """Simple blockchain ledger (per municipality)."""
+    """Simple blockchain ledger."""
 
-    def __init__(self, city_slug: str | None = None):
-        self.city_slug = config.resolve_city_slug(city_slug=city_slug)
-        self.city = __import__("cities").get_city(self.city_slug)
-        self.ledger_file = config.paths_for_city(self.city_slug)["data_dir"] / "blockchain_ledger.json"
+    def __init__(self):
+        self.ledger_file = config.DATA_DIR / "blockchain_ledger.json"
 
         if not self.ledger_file.exists():
             self._create_genesis_block()
-            print(f"   Genesis block created for {self.city['name']}")
+            print(f"   Genesis block created for {config.CITY_NAME}")
 
     def _create_genesis_block(self):
         """Create first block"""
@@ -27,9 +25,8 @@ class BlockchainLogger:
             "timestamp": datetime.now().isoformat(),
             "data": {
                 "type": "GENESIS",
-                "city_slug": self.city_slug,
-                "city_name": self.city["name"],
-                "message": f"{self.city['name']} E-License Blockchain Started",
+                "city_name": config.CITY_NAME,
+                "message": f"{config.CITY_NAME} E-License Blockchain Started",
             },
             "previous_hash": "0" * 64,
             "hash": None

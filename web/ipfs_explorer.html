@@ -256,10 +256,6 @@
         <div class="header">
             <h1>IPFS Document Explorer</h1>
             <p>Encrypted Documents — IPFS Distributed Storage</p>
-            <div style="margin: 12px 0;">
-                <label for="citySelect">Municipality</label>
-                <select id="citySelect" style="margin-left:8px;padding:8px;border-radius:6px;"></select>
-            </div>
             <a href="/" class="back-link">Back to Home</a>
         </div>
 
@@ -289,14 +285,11 @@
         </div>
     </div>
 
-    <script src="/web/city-settings.js"></script>
     <script>
-        CitySettings.init().then(() => loadIPFSFiles());
-        document.addEventListener('city-changed', () => loadIPFSFiles());
 
         async function loadIPFSFiles() {
             try {
-                const response = await fetch(`/api/ipfs-files?${CitySettings.apiQuery()}`);
+                const response = await fetch('/api/ipfs-files');
                 const data = await response.json();
                 
                 // Update stats
@@ -410,7 +403,8 @@
             }
         }
         
-        // Auto-refresh every 10 seconds
+        // Load now, then auto-refresh every 10 seconds
+        loadIPFSFiles();
         setInterval(loadIPFSFiles, 10000);
     </script>
 </body>

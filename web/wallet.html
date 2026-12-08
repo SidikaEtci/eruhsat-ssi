@@ -11,7 +11,7 @@
     --bg:      #0d1117;
     --surface: #161b22;
     --border:  #30363d;
-    --accent:  #f6851b;   /* Aries blue */
+    --accent:  #f6851b;
     --accent2: #ffb74d;
     --green:   #3fb950;
     --red:     #f85149;
@@ -42,7 +42,7 @@
   /* ── Layout ── */
   .container { max-width: 960px; margin: 0 auto; padding: 32px 24px; }
 
-  /* ── Aries connect banner ── */
+  /* ── Wallet connect banner ── */
   .mm-banner {
     background: linear-gradient(135deg, #1a0e00, #1c1408, #0d1117);
     border: 1px solid #5a3500;
@@ -131,13 +131,15 @@
   .btn-green:hover { background: #2a6348; }
   .btn-sm { padding: 5px 11px; font-size: 12px; }
 
-  /* ── QR modal ── */
-  .qr-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 200; align-items: center; justify-content: center; }
-  .qr-overlay.open { display: flex; }
-  .qr-box { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; text-align: center; max-width: 360px; width: 100%; }
-  .qr-box canvas { border-radius: 8px; margin: 14px auto; display: block; background: white; padding: 12px; }
-  .qr-timer { font-family: var(--mono); font-size: 22px; color: var(--accent2); margin: 10px 0 4px; }
-  .qr-status { font-size: 12px; color: var(--muted); }
+  /* ── Presentation code modal ── */
+  .pc-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 200; align-items: center; justify-content: center; }
+  .pc-overlay.open { display: flex; }
+  .pc-box { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; max-width: 440px; width: 100%; }
+  .pc-field { margin-top: 12px; }
+  .pc-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .pc-value { font-family: var(--mono); font-size: 12px; word-break: break-all; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+  .pc-timer { font-family: var(--mono); font-size: 22px; color: var(--accent2); margin: 14px 0 4px; text-align: center; }
+  .pc-status { font-size: 12px; color: var(--muted); text-align: center; }
 
   /* ── Verify panel ── */
   .verify-result { border-radius: 8px; padding: 16px 18px; margin-top: 14px; display: none; }
@@ -167,24 +169,23 @@
   <div class="logo"> </div>
   <div>
     <h1>E-Ruhsat Digital Wallet</h1>
-    <div class="sub">Hyperledger Aries · Self-Sovereign Identity</div>
+    <div class="sub">Self-Sovereign Identity · Hyperledger Besu</div>
   </div>
   <div class="spacer"></div>
   <nav class="nav">
     <a href="/">Home</a>
     <a href="/blockchain_explorer.html">Blockchain</a>
-    <a href="/qr-gallery">QR Gallery</a>
   </nav>
 </header>
 
 <div class="container">
 
-  <!-- Aries banner -->
+  <!-- Wallet banner -->
   <div class="mm-banner" id="mm-banner">
     <div class="mm-logo"> </div>
-    <h2>Connect Your Aries Wallet</h2>
-    <p>Use your Hyperledger Aries wallet DID or holder ID. Credentials stay in your SSI wallet and are presented with one-time proof tokens.</p>
-    <button class="btn btn-mm" onclick="connectAries()" id="connect-btn">Connect Aries Wallet</button>
+    <h2>Connect Your Wallet</h2>
+    <p>Use your Ethereum (MetaMask) address or DID as holder ID. Credentials stay in your wallet and are presented with one-time proof tokens.</p>
+    <button class="btn btn-mm" onclick="connectWallet()" id="connect-btn">Connect Wallet</button>
     <div id="mm-error" style="color:var(--red);font-size:12px;margin-top:10px;display:none"></div>
   </div>
 
@@ -192,7 +193,7 @@
     <div class="mm-banner" style="padding:14px 24px;text-align:left;display:flex;align-items:center;gap:16px">
       <div style="font-size:28px"> </div>
       <div>
-        <div style="font-size:11px;color:var(--muted);margin-bottom:2px">Connected Aries Holder</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:2px">Connected Holder</div>
         <div class="mm-address"><div class="mm-dot"></div><span id="connected-addr">—</span></div>
       </div>
       <div class="spacer"></div>
@@ -209,7 +210,7 @@
 
   <!-- ══ Credentials ══ -->
   <div class="tab-content active" id="tab-credentials">
-    <div id="cred-no-wallet" class="empty">Connect Aries Wallet to view your credentials.</div>
+    <div id="cred-no-wallet" class="empty">Connect your wallet to view your credentials.</div>
     <div id="cred-loaded" style="display:none">
       <div class="wallet-hero">
         <div class="label">Digital Wallet</div>
@@ -228,7 +229,7 @@
   <!-- ══ Offers ══ -->
   <div class="tab-content" id="tab-offers">
     <div class="section-title">Pending Credential Offers</div>
-    <div id="offer-list"><div class="empty">Connect Aries Wallet to see offers.</div></div>
+    <div id="offer-list"><div class="empty">Connect your wallet to see offers.</div></div>
   </div>
 
   <!-- ══ Verify ══ -->
@@ -236,15 +237,15 @@
     <div style="max-width:460px">
       <div class="section-title">Verify a License Presentation</div>
       <div class="card">
-        <div class="card-title">Inspector — Enter Challenge ID from QR</div>
+        <div class="card-title">Inspector — Enter the Citizen's Presentation Code</div>
         <div style="margin-bottom:12px">
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:5px">Challenge ID</label>
           <input id="inp-challenge" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
             style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:var(--mono);font-size:12px;padding:8px 12px;outline:none">
         </div>
         <div style="margin-bottom:12px">
-          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:5px">Holder DID / ID</label>
-          <input id="inp-holder-addr" type="text" placeholder="did:example:holder123"
+          <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:5px">Holder ID</label>
+          <input id="inp-holder-addr" type="text" placeholder="0x… or did:…"
             style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:var(--mono);font-size:12px;padding:8px 12px;outline:none">
         </div>
         <div style="margin-bottom:14px">
@@ -261,11 +262,11 @@
   <!-- ══ How it works ══ -->
   <div class="tab-content" id="tab-howto">
     <div style="max-width:580px">
-      <div class="section-title">How Aries Wallet Verification Works</div>
+      <div class="section-title">How Wallet Verification Works</div>
       <div class="card" style="margin-bottom:16px">
         <div class="card-title">Issuing a License (Municipality → Citizen)</div>
         <div class="steps">
-          <div class="step"><div class="step-num">1</div><div class="step-text">Municipality officer fills the issue form on the main page and includes the citizen's <strong>Aries holder DID</strong>.</div></div>
+          <div class="step"><div class="step-num">1</div><div class="step-text">Municipality officer fills the issue form on the main page and includes the citizen's <strong>wallet ID</strong> (Ethereum address or DID).</div></div>
           <div class="step"><div class="step-num">2</div><div class="step-text">The backend creates a <strong>W3C Verifiable Credential</strong> signed with the municipality's Ed25519 key and logs it to the blockchain.</div></div>
           <div class="step"><div class="step-num">3</div><div class="step-text">A <strong>credential offer</strong> is sent to the citizen's wallet. The citizen must accept it — nothing is added to their wallet without consent.</div></div>
         </div>
@@ -273,17 +274,17 @@
       <div class="card" style="margin-bottom:16px">
         <div class="card-title">Presenting to an Inspector (Fraud-proof)</div>
         <div class="steps">
-          <div class="step"><div class="step-num">4</div><div class="step-text">Citizen clicks <strong>Show QR</strong> on their credential. The backend generates a one-time challenge string.</div></div>
-          <div class="step"><div class="step-num">5</div><div class="step-text"><strong>Aries wallet accepts the proof request</strong> and returns a one-time presentation token for this challenge.</div></div>
-          <div class="step"><div class="step-num">6</div><div class="step-text">A QR code is generated containing the <strong>challenge ID + holder DID + presentation token</strong>. The QR expires in 5 minutes and is single-use.</div></div>
-          <div class="step"><div class="step-num">7</div><div class="step-text">Inspector scans the QR → backend validates holder binding, one-time token, and municipality signature on the VC.</div></div>
+          <div class="step"><div class="step-num">4</div><div class="step-text">Citizen clicks <strong>Present</strong> on their credential. The backend generates a one-time challenge.</div></div>
+          <div class="step"><div class="step-num">5</div><div class="step-text">The backend returns a <strong>one-time presentation token</strong> bound to this challenge and holder.</div></div>
+          <div class="step"><div class="step-num">6</div><div class="step-text">The wallet shows a <strong>presentation code</strong>: challenge ID + holder ID + token. It expires in 5 minutes and is single-use.</div></div>
+          <div class="step"><div class="step-num">7</div><div class="step-text">Inspector enters the code in the <strong>Verify</strong> tab → backend validates holder binding, one-time token, and municipality signature on the VC.</div></div>
         </div>
       </div>
       <div class="card">
         <div class="card-title">Why This Stops Fraud</div>
         <div class="steps">
-          <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Screenshot attack:</strong> The QR expires in 5 min and is consumed on first scan — screenshots are useless.</div></div>
-          <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Replay attack:</strong> Each challenge is a UUID stored server-side and marked used immediately — the same QR cannot be scanned twice.</div></div>
+          <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Screenshot attack:</strong> The code expires in 5 min and is consumed on first use — screenshots are useless.</div></div>
+          <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Replay attack:</strong> Each challenge is a UUID stored server-side and marked used immediately — the same code cannot be used twice.</div></div>
           <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Forgery:</strong> The one-time presentation token is bound to the exact holder and challenge, so forged holder claims fail verification.</div></div>
           <div class="step"><div class="step-num">✗</div><div class="step-text"><strong>Tampering:</strong> The municipality's Ed25519 signature on the VC is re-verified every time — any modification breaks the proof.</div></div>
         </div>
@@ -293,41 +294,35 @@
 
 </div>
 
-<!-- ══ QR Modal ══ -->
-<div class="qr-overlay" id="qr-modal">
-  <div class="qr-box">
-    <div style="font-weight:600;margin-bottom:2px">License Presentation QR</div>
-    <div style="font-size:12px;color:var(--muted)">Show to the inspector — single use, 5 minutes</div>
-    <canvas id="qr-canvas" width="220" height="220"></canvas>
-    <div class="qr-timer" id="qr-timer">05:00</div>
-    <div class="qr-status">⚡ Aries proof token · One-time use</div>
-    <div style="margin-top:14px;font-size:11px;color:var(--muted);font-family:var(--mono);word-break:break-all;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px" id="qr-sig-preview"></div>
+<!-- ══ Presentation Code Modal ══ -->
+<div class="pc-overlay" id="pc-modal">
+  <div class="pc-box">
+    <div style="font-weight:600;margin-bottom:2px">License Presentation Code</div>
+    <div style="font-size:12px;color:var(--muted)">Give these to the inspector — single use, 5 minutes</div>
+    <div class="pc-field"><div class="pc-label">Challenge ID <button class="btn btn-ghost btn-sm" onclick="copyField('pc-challenge')">Copy</button></div><div class="pc-value" id="pc-challenge"></div></div>
+    <div class="pc-field"><div class="pc-label">Holder ID <button class="btn btn-ghost btn-sm" onclick="copyField('pc-holder')">Copy</button></div><div class="pc-value" id="pc-holder"></div></div>
+    <div class="pc-field"><div class="pc-label">Presentation Token <button class="btn btn-ghost btn-sm" onclick="copyField('pc-token')">Copy</button></div><div class="pc-value" id="pc-token"></div></div>
+    <div class="pc-timer" id="pc-timer">05:00</div>
+    <div class="pc-status">One-time proof token</div>
     <div style="display:flex;gap:8px;margin-top:14px;justify-content:center">
-      <button class="btn btn-ghost btn-sm" onclick="closeQR()">Close</button>
-      <button class="btn btn-primary btn-sm" onclick="copyQRData()">Copy Challenge ID</button>
+      <button class="btn btn-ghost btn-sm" onclick="closePresentation()">Close</button>
     </div>
   </div>
 </div>
 
 <div id="toast"></div>
 
-<!-- QR code library (pure JS, no external server needed) -->
-<script>
-// Minimal QR code renderer using qrcode-generator (CDN)
-</script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 // ── State ─────────────────────────────────────────────────────────────────────
 let connectedAddress = null;
 let currentChallengeId = null;
 let currentSignature = null;
-let qrTimerInterval = null;
-let qrInstance = null;
+let pcTimerInterval = null;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
-  const saved = localStorage.getItem('ariesHolderId');
-  if (saved) await connectAries(saved);
+  const saved = localStorage.getItem('walletHolderId');
+  if (saved) await connectWallet(saved);
 });
 
 // ── Tab switching ─────────────────────────────────────────────────────────────
@@ -346,15 +341,15 @@ function toast(msg, color = 'var(--text)') {
   setTimeout(() => el.style.display = 'none', 3200);
 }
 
-// ── Aries Wallet ───────────────────────────────────────────────────────────────
-let _ariesConnecting = false;
+// ── Wallet ───────────────────────────────────────────────────────────────
+let _walletConnecting = false;
 
-async function connectAries(savedAddr) {
+async function connectWallet(savedAddr) {
   const errEl = document.getElementById('mm-error');
   const btn   = document.getElementById('connect-btn');
   errEl.style.display = 'none';
 
-  if (_ariesConnecting) {
+  if (_walletConnecting) {
     errEl.textContent = 'A connection request is already in progress.';
     errEl.style.display = 'block';
     return;
@@ -362,32 +357,32 @@ async function connectAries(savedAddr) {
 
   let holderId = (savedAddr || '').trim();
   if (!holderId) {
-    holderId = prompt('Enter your Aries holder DID / ID (example: did:example:citizen-123):', '');
+    holderId = prompt('Enter your wallet ID (Ethereum address 0x… or DID):', '');
     if (!holderId) {
-      errEl.textContent = 'Holder DID / ID is required.';
+      errEl.textContent = 'Wallet ID is required.';
       errEl.style.display = 'block';
       return;
     }
   }
 
-  _ariesConnecting = true;
-  if (btn) { btn.disabled = true; btn.textContent = 'Connecting Aries wallet…'; }
+  _walletConnecting = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Connecting wallet…'; }
 
   try {
     await _onConnected(holderId);
   } catch (err) {
-    errEl.textContent = 'Aries connection error: ' + (err.message || String(err));
+    errEl.textContent = 'Wallet connection error: ' + (err.message || String(err));
     errEl.style.display = 'block';
   } finally {
-    _ariesConnecting = false;
-    if (btn) { btn.disabled = false; btn.textContent = 'Connect Aries Wallet'; }
+    _walletConnecting = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Connect Wallet'; }
   }
 }
 
 async function _onConnected(rawAddress) {
   const address = rawAddress.toLowerCase();
   connectedAddress = address;
-  localStorage.setItem('ariesHolderId', address);
+  localStorage.setItem('walletHolderId', address);
 
   const form = new FormData();
   form.append('holder_id', address);
@@ -402,7 +397,7 @@ async function _onConnected(rawAddress) {
 }
 
 function disconnect() {
-  localStorage.removeItem('ariesHolderId');
+  localStorage.removeItem('walletHolderId');
   connectedAddress = null;
   document.getElementById('mm-banner').style.display = 'block';
   document.getElementById('mm-connected').style.display = 'none';
@@ -453,7 +448,7 @@ function renderCredentials(creds) {
         <div class="cred-meta" style="color:var(--muted)">Authority: ${c.authority || '—'}</div>
       </div>
       <div class="cred-actions">
-        ${!expired ? `<button class="btn btn-primary btn-sm" onclick="startPresentation('${c.license_id}')">Show QR</button>` : ''}
+        ${!expired ? `<button class="btn btn-primary btn-sm" onclick="startPresentation('${c.license_id}')">Present</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -490,97 +485,55 @@ async function acceptOffer(offerId) {
   }
 }
 
-// ── Presentation (Aries one-time token) ─────────────────────────────────────
+// ── Presentation (one-time token) ──────────────────────────────────────────
 async function startPresentation(licenseId) {
-  if (!connectedAddress) { toast('Connect Aries wallet first', 'var(--red)'); return; }
-  
+  if (!connectedAddress) { toast('Connect your wallet first', 'var(--red)'); return; }
+
   try {
     toast('Requesting challenge from server…');
-
-    // Step 1: get one-time challenge from backend
     const res = await fetch(`/api/wallet/challenge/${connectedAddress}/${licenseId}`);
     if (!res.ok) { const e = await res.json(); throw new Error(e.detail); }
     const { challenge_id, presentation_token } = await res.json();
     currentChallengeId = challenge_id;
-
-    toast('Generating one-time presentation token…');
-
-    // Step 2: include one-time token with holder id in QR payload
     currentSignature = presentation_token;
-
-    const qrPayload = JSON.stringify({
-      challenge_id,
-      holder_id: connectedAddress,
-      presentation_token,
-    });
-    showQR(qrPayload, licenseId);
-
+    showPresentation(challenge_id, connectedAddress, presentation_token);
   } catch (err) {
-    if (err.code === 4001) toast('Presentation rejected.', 'var(--yellow)');
-    else toast('Error: ' + (err.message || err), 'var(--red)');
+    toast('Error: ' + (err.message || err), 'var(--red)');
   }
 }
 
-function showQR(payload, licenseId) {
-  const modal = document.getElementById('qr-modal');
-  modal.classList.add('open');
-
-  // Render QR into canvas
-  const canvas = document.getElementById('qr-canvas');
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  // Use QRCode.js library
-  const tempDiv = document.createElement('div');
-  document.body.appendChild(tempDiv);
-  new QRCode(tempDiv, {
-    text: payload,
-    width: 220, height: 220,
-    colorDark: '#000000', colorLight: '#ffffff',
-    correctLevel: QRCode.CorrectLevel.M,
-  });
-  setTimeout(() => {
-    const img = tempDiv.querySelector('img');
-    if (img) {
-      const image = new Image();
-      image.onload = () => ctx.drawImage(image, 0, 0, 220, 220);
-      image.src = img.src;
-    }
-    document.body.removeChild(tempDiv);
-  }, 100);
-
-  // Show truncated presentation token for reference
-  document.getElementById('qr-sig-preview').textContent =
-    'token: ' + currentSignature.slice(0, 20) + '…' + currentSignature.slice(-8);
-
-  startQRTimer(300);
+function showPresentation(challengeId, holderId, token) {
+  document.getElementById('pc-challenge').textContent = challengeId;
+  document.getElementById('pc-holder').textContent = holderId;
+  document.getElementById('pc-token').textContent = token;
+  document.getElementById('pc-modal').classList.add('open');
+  startPresentationTimer(300);
 }
 
-function startQRTimer(seconds) {
-  clearInterval(qrTimerInterval);
+function startPresentationTimer(seconds) {
+  clearInterval(pcTimerInterval);
   let rem = seconds;
-  const el = document.getElementById('qr-timer');
-  qrTimerInterval = setInterval(() => {
+  const el = document.getElementById('pc-timer');
+  el.textContent = '05:00';
+  pcTimerInterval = setInterval(() => {
     rem--;
     const m = String(Math.floor(rem / 60)).padStart(2, '0');
     const s = String(rem % 60).padStart(2, '0');
     el.textContent = `${m}:${s}`;
     if (rem <= 30) el.style.color = 'var(--red)';
-    if (rem <= 0) { clearInterval(qrTimerInterval); closeQR(); toast('QR expired. Please generate a new one.', 'var(--yellow)'); }
+    if (rem <= 0) { closePresentation(); toast('Code expired. Please generate a new one.', 'var(--yellow)'); }
   }, 1000);
 }
 
-function closeQR() {
-  clearInterval(qrTimerInterval);
-  document.getElementById('qr-modal').classList.remove('open');
-  document.getElementById('qr-timer').style.color = 'var(--accent2)';
+function closePresentation() {
+  clearInterval(pcTimerInterval);
+  document.getElementById('pc-modal').classList.remove('open');
+  document.getElementById('pc-timer').style.color = 'var(--accent2)';
 }
 
-function copyQRData() {
-  if (currentChallengeId) {
-    navigator.clipboard.writeText(currentChallengeId);
-    toast('Challenge ID copied to clipboard', 'var(--green)');
-  }
+function copyField(id) {
+  navigator.clipboard.writeText(document.getElementById(id).textContent);
+  toast('Copied to clipboard', 'var(--green)');
 }
 
 // ── Verify ────────────────────────────────────────────────────────────────────

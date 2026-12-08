@@ -124,7 +124,7 @@
 <body>
     <div class="login-container">
         <h1>Sign In</h1>
-        <p class="subtitle" data-city-subtitle>Turkey E-License Platform</p>
+        <p class="subtitle" data-city-subtitle>Konya E-License Platform</p>
 
         <div class="info-box">
             <strong>Test Accounts:</strong><br>
@@ -151,9 +151,9 @@
         <a href="/" class="back-link">← Back to Home</a>
     </div>
 
-    <script src="/web/city-settings.js"></script>
+    <script src="/web/settings.js"></script>
     <script>
-        CitySettings.init({ citySelectId: false });
+        AppSettings.init();
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             
@@ -182,9 +182,11 @@
                     // Show success
                     btn.textContent = 'Success! Redirecting...';
                     
-                    // Redirect to home
+                    // Redirect to ?next= (same-site paths only) or home
+                    const next = new URLSearchParams(window.location.search).get('next') || '';
+                    const target = /^\/(?![\/\\])/.test(next) ? next : '/';
                     setTimeout(() => {
-                        window.location.href = '/';
+                        window.location.href = target;
                     }, 500);
                 } else {
                     throw new Error(data.detail || 'Sign-in failed');

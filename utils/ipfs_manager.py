@@ -6,6 +6,9 @@ from cryptography.hazmat.primitives import serialization
 import config
 from utils.crypto import CryptoManager, AsymmetricCrypto
 
+# ipfshttpclient 0.8.0a2 yalnızca Kubo < 0.9.0 kabul eder; Kubo 0.26 ile sürüm kontrolünü atla.
+ipfshttpclient.client.assert_version = lambda *a, **k: None
+
 PUBLIC_KEY_PATH  = Path('data/keys/public_key.pem')
 PRIVATE_KEY_PATH = Path('data/keys/private_key.pem')
 

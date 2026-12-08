@@ -7,10 +7,9 @@ import io
 import json
 import shutil
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 from services.issuer import LicenseIssuer
 from utils.auth import AuthManager
@@ -22,8 +21,8 @@ from services.wallet import WalletService
 WEB_DIR = Path("web")
 
 app = FastAPI(
-    title="Turkey E-License API",
-    description="Blockchain-based digital license management for Turkish municipalities",
+    title="Konya E-License API",
+    description="Blockchain-based digital license management for Konya Metropolitan Municipality",
     version="3.0.0",
 )
 
@@ -34,8 +33,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-app.mount("/data", StaticFiles(directory="data"), name="data")
 
 try:
     issuer = LicenseIssuer()
@@ -62,7 +59,6 @@ def _license_public_view(license_info: dict) -> dict:
         "license_id": license_info.get("license_id"),
         "license_type": license_info.get("license_type"),
         "city_name": license_info.get("city_name"),
-        "city_slug": license_info.get("city_slug"),
         "owner_name": license_info.get("owner_name"),
         "business_name": license_info.get("business_name"),
         "address": license_info.get("address"),
@@ -138,7 +134,7 @@ async def root():
         return HTMLResponse(html_path.read_text(encoding="utf-8"))
     return HTMLResponse(
         "<html><body style='font-family:sans-serif;text-align:center;padding:50px'>"
-        "<h1>Turkey E-License Platform</h1>"
+        "<h1>Konya E-License Platform</h1>"
         "<p>Web interface not found. Check web/index.html</p>"
         "</body></html>"
     )
@@ -164,35 +160,25 @@ async def blockchain_detailed():
     return _serve_html("blockchain_detailed.html")
 
 
-@app.get("/verify-qr/{license_id}", response_class=HTMLResponse)
-async def verify_qr_page(license_id: str):
-    return _serve_html("verify_qr.html")
-
-
-@app.get("/qr-gallery", response_class=HTMLResponse)
-async def qr_gallery():
-    return _serve_html("qr_gallery.html")
-
-
-@app.get("/qr-reader", response_class=HTMLResponse)
-async def qr_reader():
-    return _serve_html("verify_qr_offline.html")
+@app.get("/verify/{license_id}", response_class=HTMLResponse)
+async def verify_page(license_id: str):
+    return _serve_html("verify.html")
 
 
 # ==================== SETTINGS API ====================
 
 @app.get("/api/settings")
-async def get_settings(city: str | None = Query(None)):
-    """Public settings for UI branding and city/district lists."""
-    return config.settings_payload(city)
+async def get_settings():
+    """Public settings for UI branding and district list."""
+    return config.settings_payload()
 
 
-@app.get("/web/city-settings.js", response_class=HTMLResponse)
-async def city_settings_js():
-    """Shared client script for municipality selection."""
-    script_path = WEB_DIR / "city-settings.js"
+@app.get("/web/settings.js", response_class=HTMLResponse)
+async def settings_js():
+    """Shared client script for branding and district list."""
+    script_path = WEB_DIR / "settings.js"
     if not script_path.exists():
-        raise HTTPException(status_code=404, detail="city-settings.js not found")
+        raise HTTPException(status_code=404, detail="settings.js not found")
     return HTMLResponse(
         script_path.read_text(encoding="utf-8"),
         media_type="application/javascript",
@@ -241,15 +227,12 @@ async def issue_license(
     region: str = Form(...),
     issue_date: str = Form(...),
     expiry_date: str = Form(...),
-    city_slug: str = Form(None),
+    holder_id: str = Form(None),    # opsiyonel: cüzdana teklif gönderilir
+    eth_address: str = Form(None),  # holder_id yoksa MetaMask adresi
     pdf_file: UploadFile = File(None),
 ):
     try:
-        slug = config.resolve_city_slug(city_slug=city_slug)
-        paths = config.paths_for_city(slug)
-
         license_data = {
-            # --- Mevcut sistemin beklediği veriler (Arayüz ve DB kırılmasın diye) ---
             "license_id": license_id,
             "license_type": license_type,
             "owner_name": owner_name,
@@ -259,27 +242,20 @@ async def issue_license(
             "region": region,
             "issue_date": issue_date,
             "expiry_date": expiry_date,
-            
-            # --- YENİ EKLENEN KISIM: Aries için İngilizce Şema Köprüsü ---
-            "tax_id": citizen_id,          # Şemadaki tax_id alanını citizen_id ile besliyoruz
-            "license_class": license_type, # Şemadaki license_class alanını license_type ile besliyoruz
+            "holder_id": holder_id or eth_address or "",
         }
 
         pdf_path = None
         if pdf_file and pdf_file.filename:
-            pdf_path = paths["documents_dir"] / f"{license_id}.pdf"
+            pdf_path = config.DOCUMENTS_DIR / f"{license_id}.pdf"
             with open(pdf_path, "wb") as file:
                 shutil.copyfileobj(pdf_file.file, file)
 
-        result = issuer.issue_license(
-            license_data,
-            str(pdf_path) if pdf_path else None,
-            city_slug=slug,
-        )
+        result = issuer.issue_license(license_data, str(pdf_path) if pdf_path else None)
         return {
             "success": True,
             "message": "License issued successfully",
-            "data": result, # result içinde artık qr_code_base64 ve invitation_url var
+            "data": result,
         }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -301,60 +277,42 @@ async def verify_license(license_id: str):
 
 
 @app.get("/api/licenses")
-async def get_all_licenses(city: str | None = Query(None)):
-    return {"licenses": issuer.list_licenses(city_slug=city)}
-
-
-@app.get("/api/qr/{license_id}")
-async def get_qr_code(license_id: str, city: str | None = Query(None)):
-    slug = config.resolve_city_slug(license_id=license_id, city_slug=city)
-    qr_path = config.paths_for_city(slug)["qr_codes_dir"] / f"{license_id}.png"
-    if not qr_path.exists():
-        raise HTTPException(status_code=404, detail="QR code not found")
-    return FileResponse(qr_path, media_type="image/png")
+async def get_all_licenses():
+    return {"licenses": issuer.list_licenses()}
 
 
 # ==================== BLOCKCHAIN API ====================
 
 @app.get("/api/blockchain")
-async def get_blockchain(city: str | None = Query(None)):
+async def get_blockchain():
     from utils.blockchain_logger import BlockchainLogger
 
-    slug = config.resolve_city_slug(city_slug=city)
-    blockchain = BlockchainLogger(slug)
+    blockchain = BlockchainLogger()
     return {
-        "city_slug": slug,
         "ledger": blockchain.get_ledger(),
         "stats": blockchain.get_stats(),
     }
 
 
 @app.get("/api/contract/stats")
-async def get_contract_stats(city: str | None = Query(None)):
-    slug = config.resolve_city_slug(city_slug=city)
-    return {
-        "success": True,
-        "city_slug": slug,
-        "stats": issuer.contract_stats(slug),
-    }
+async def get_contract_stats():
+    return {"success": True, "stats": issuer.contract_stats()}
 
 
 # ==================== IPFS API ====================
 
 @app.get("/api/ipfs-files")
-async def get_ipfs_files(city: str | None = Query(None)):
-    licenses = issuer.list_licenses(city_slug=city)
+async def get_ipfs_files():
     files = [
         {
             "license_id": lic["license_id"],
             "license_type": lic["license_type"],
-            "city_slug": lic.get("city_slug"),
             "city_name": lic.get("city_name"),
             "ipfs_hash": lic["ipfs_hash"],
             "document_hash": lic.get("document_hash", ""),
             "created_at": lic.get("created_at", ""),
         }
-        for lic in licenses
+        for lic in issuer.list_licenses()
         if lic.get("ipfs_hash")
     ]
     return {"files": files}
@@ -383,9 +341,7 @@ async def download_pdf_endpoint(license_id: str = Form(...), token: str = Form(.
     if not info.get("ipfs_hash"):
         raise HTTPException(status_code=404, detail="No PDF document for this license")
 
-    slug = config.resolve_city_slug(license_id=license_id)
-    paths = config.paths_for_city(slug)
-    output_file = paths["documents_dir"] / f"{license_id}_decrypted.pdf"
+    output_file = config.DOCUMENTS_DIR / f"{license_id}_decrypted.pdf"
     try:
         success = ipfs.download_and_decrypt(
             info["ipfs_hash"],
@@ -469,7 +425,7 @@ async def accept_credential_offer(holder_id: str, offer_id: str):
 async def get_presentation_challenge(holder_id: str, license_id: str):
     """
     Step 1 of VP flow: generate a one-time challenge string.
-    The frontend uses this to build a one-time Aries presentation token.
+    Returns a one-time presentation token that the citizen shows to the inspector.
     Expires in 5 minutes and can only be used once.
     """
     try:
@@ -490,10 +446,10 @@ async def verify_wallet_presentation(
     signature: str = Form(None),
 ):
     """
-    Step 2 of VP flow: verify an Aries-style one-time presentation.
+    Step 2 of VP flow: verify a one-time presentation.
 
-    The inspector scans the QR → browser hits this endpoint with:
-      - challenge_id  from the QR
+    The inspector enters the presentation code shown by the citizen:
+      - challenge_id          one-time challenge
       - holder_id             of the holder
       - presentation_token    one-time token from challenge response
 
@@ -507,69 +463,6 @@ async def verify_wallet_presentation(
     return result
 
 
-# ── Issue license AND send to wallet in one call ──────────────────────────────
-
-@app.post("/api/issue-to-wallet")
-async def issue_license_to_wallet(
-    license_id: str = Form(...),
-    license_type: str = Form(...),
-    owner_name: str = Form(...),
-    business_name: str = Form(...),
-    address: str = Form(...),
-    citizen_id: str = Form(...),
-    region: str = Form(...),
-    issue_date: str = Form(...),
-    expiry_date: str = Form(...),
-    holder_id: str = Form(None), # Aries OOB için opsiyonel
-    eth_address: str = Form(None),
-    city_slug: str = Form(None),
-    pdf_file: UploadFile = File(None),
-):
-    try:
-        slug = config.resolve_city_slug(city_slug=city_slug)
-        paths = config.paths_for_city(slug)
-
-        license_data = {
-            "license_id": license_id,
-            "license_type": license_type,
-            "owner_name": owner_name,
-            "business_name": business_name,
-            "address": address,
-            "citizen_id": citizen_id,
-            "region": region,
-            "issue_date": issue_date,
-            "expiry_date": expiry_date,
-            # Aries Şeması (Schema: 10) İçin Gerekli Olanlar
-            "tax_id": citizen_id,          
-            "license_class": license_type,
-            # ipfs_hash issuer.py içinde dinamik eklenecek
-        }
-
-        pdf_path = None
-        if pdf_file and pdf_file.filename:
-            import shutil
-            pdf_path = paths["documents_dir"] / f"{license_id}.pdf"
-            with open(pdf_path, "wb") as file:
-                shutil.copyfileobj(pdf_file.file, file)
-
-        # İhraç Sürecini Başlat
-        result = issuer.issue_license(
-            license_data,
-            str(pdf_path) if pdf_path else None,
-            city_slug=slug,
-        )
-
-        return {
-            "success": True,
-            "message": "Belge başarıyla blokzincirine işlendi! Lütfen mobil cüzdanınızla QR kodu okutunuz.",
-            "license": result,
-            "holder_id": "aries-mobile-wallet",
-            "offer_id": result.get("invitation_url", "aries-oob-invitation"),
-            "qr_base64": result.get("qr_code_base64", "") # Test için arayüze direkt dönsün
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-               
 # ── Wallet web page ───────────────────────────────────────────────────────────
 
 @app.get("/wallet", response_class=HTMLResponse)
@@ -580,16 +473,15 @@ if __name__ == "__main__":
     import uvicorn
 
     print("\n" + "=" * 70)
-    print(f"  Starting Turkey E-License Platform v3.0 ({config.CITY_NAME})")
+    print(f"  Starting {config.APP_NAME} v3.0")
     print("=" * 70)
     print("\n  Endpoints:")
     print("   • Main Page:        http://localhost:8000")
     print("   • Login:            http://localhost:8000/login.html")
     print("   • IPFS Explorer:    http://localhost:8000/ipfs_explorer.html")
     print("   • Blockchain:       http://localhost:8000/blockchain_explorer.html")
-    print("   • QR Gallery:       http://localhost:8000/qr-gallery")
+    print("   • Digital Wallet:   http://localhost:8000/wallet")
     print("   • API Docs:         http://localhost:8000/docs")
-    print(f"\n  Default city: {config.CITY_SLUG} (set CITY_SLUG to change)")
     print("\n  Default users:")
     print("   • admin / admin123")
     print("   • zabita / zabita123")

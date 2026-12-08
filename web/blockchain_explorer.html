@@ -260,11 +260,7 @@
     <div class="container">
         <div class="header">
             <h1> ️ BLOCKCHAIN EXPLORER</h1>
-            <p data-city-subtitle>Turkey E-License Distributed Ledger</p>
-            <div style="text-align: center; margin: 12px 0;">
-                <label for="citySelect" style="color:#888;margin-right:8px;">Municipality</label>
-                <select id="citySelect" style="padding:8px 12px;border-radius:5px;border:1px solid #00ff00;background:#0a0e27;color:#00ff00;"></select>
-            </div>
+            <p>Konya E-License Distributed Ledger</p>
             <div style="text-align: center;">
                 <a href="/" class="back-link">← Back to Home</a>
                 <a href="/blockchain_detailed.html" class="back-link" style="margin-left:10px">How it works</a>
@@ -301,14 +297,11 @@
         </div>
     </div>
 
-    <script src="/web/city-settings.js"></script>
     <script>
-        CitySettings.init().then(() => loadBlockchain());
-        document.addEventListener('city-changed', () => loadBlockchain());
 
         async function loadBlockchain() {
             try {
-                const response = await fetch(`/api/blockchain?${CitySettings.apiQuery()}`);
+                const response = await fetch('/api/blockchain');
                 const data = await response.json();
                 
                 // Update stats
