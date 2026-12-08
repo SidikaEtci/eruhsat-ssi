@@ -98,9 +98,10 @@ class LicenseIssuer:
     def _add_redactable_record(self, license_id: str, ipfs_hash: str, document_hash: str):
         """Redakte edilebilir zincire CID + belge özeti yazar (hata ihracı durdurmaz)."""
         try:
-            from redactable.chain import RedactableChain
-            b = RedactableChain().add_license_record(license_id, ipfs_hash, document_hash)
-            print(f"   Redactable chain: blok {b['block_number']} ({b['hash'][:18]}...)")
+            from redactable.backend import get_chain
+            chain = get_chain()
+            b = chain.add_license_record(license_id, ipfs_hash, document_hash)
+            print(f"   Redactable chain [{chain.backend}]: kayıt {b['block_number']} ({b['hash'][:18]}...)")
             return b
         except Exception as exc:
             print(f"   Redactable chain kaydı başarısız: {exc}")
@@ -118,7 +119,7 @@ class LicenseIssuer:
     ) -> dict:
         """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
         eski CID'i siler. Blok hash'i değişmez."""
-        from redactable.chain import RedactableChain
+        from redactable.backend import get_chain
 
         info = self.get_license(license_id)
         if not info:
@@ -128,7 +129,7 @@ class LicenseIssuer:
         new_cid, new_doc_hash = res["ipfs_hash"], res["document_hash"]
 
         try:
-            out = RedactableChain().redact_license_record(
+            out = get_chain().redact_license_record(
                 license_id, new_cid, new_doc_hash, reason, authority_ids
             )
         except Exception:

@@ -23,4 +23,5 @@ redactable/data/shares/
 redactable/data/*.log
 redactable/data/chain.json
 redactable/data/demo_chain.json
+redactable/data/besu/
 logs/

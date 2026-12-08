@@ -422,11 +422,15 @@ def redact_document_endpoint(
 
 
 def _load_chain():
+    """Seçili redakte defteri (REDACTABLE_BACKEND: besu | file | auto) ve DKG açık anahtarı."""
     try:
-        from redactable.chain import RedactableChain, PK
-    except FileNotFoundError as exc:  # DKG kurulumu yapılmamış
+        from redactable.backend import get_chain
+        from redactable.chain import PK
+        return get_chain(), PK
+    except FileNotFoundError as exc:  # DKG kurulumu ya da Besu deploy yapılmamış
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return RedactableChain(), PK
+    except Exception as exc:  # Besu düğümüne ulaşılamadı vb.
+        raise HTTPException(status_code=503, detail=f"Redakte defteri açılamadı: {exc}") from exc
 
 
 @app.get("/api/authorities")
@@ -466,18 +470,20 @@ def list_redactable():
             "has_document": bool(b["data"].get("ipfs_cid")),
             "redaction_count": len(b.get("redactions", [])),
         })
-    return {"records": records}
+    return {"records": records, "backend": chain.backend}
 
 
 @app.get("/api/redactable/{license_id}")
 def get_redactable_record(license_id: str):
     """Ruhsatın zincir bloğu, düzeltme geçmişi ve zincir bütünlüğü."""
-    chain, pk = _load_chain()
+    from redactable import tch
+    chain, _ = _load_chain()
     idx = chain.find(license_id)
     if idx is None:
         raise HTTPException(status_code=404, detail="Bu ruhsatın redakte edilebilir zincirde kaydı yok")
-    b = chain.blocks[idx]
+    b = chain.block(idx) if hasattr(chain, "block") else chain.blocks[idx]
     valid, valid_msg = chain.verify_chain()
+    length = chain.c.call("count") if chain.backend == "besu" else len(chain.blocks)
     lic = issuer.get_license_info(license_id) or {}
     return {
         "license": {k: lic.get(k) for k in (
@@ -490,9 +496,11 @@ def get_redactable_record(license_id: str):
             "previous_hash": b["previous_hash"],
             "data": b["data"],
             "redactions": b.get("redactions", []),
+            "version": b.get("version"),
         },
-        "chain": {"valid": valid, "message": valid_msg, "length": len(chain.blocks)},
-        "hash_bits": (pk.N.bit_length() + 7) // 8 * 8,
+        "chain": {"valid": valid, "message": valid_msg, "length": length,
+                  "backend": chain.backend, "besu": b.get("besu")},
+        "hash_bits": (tch.Q.bit_length() + 7) // 8 * 8,
     }
 
 

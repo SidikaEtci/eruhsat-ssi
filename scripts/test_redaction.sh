@@ -16,7 +16,7 @@ json() { $PY -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 step() { echo; echo "── $1"; }
 
 # Hazırlık
-for p in 5001 8000 9001 9002 9003 9004 9005; do
+for p in 5001 8000 9000 9001 9002 9003 9004 9005; do
   ss -ltn | grep -q ":$p " || { echo "Port $p kapalı. Önce: bash scripts/start_services.sh"; exit 1; }
 done
 $PY - "$TMP" <<'EOF'
@@ -60,9 +60,10 @@ check "$DB_CID" "$OLD_CID" "credentials.json'daki ipfs_hash"
 
 chain_info() { $PY -c "
 import sys; sys.path.insert(0, 'redactable')
-from redactable.chain import RedactableChain
-c = RedactableChain(); b = c.blocks[c.find('$LIC')]
+from redactable.backend import get_chain
+c = get_chain(); i = c.find('$LIC'); b = c.block(i) if hasattr(c, 'block') else c.blocks[i]
 print($1)"; }
+echo "Redakte defteri: $(chain_info "c.backend")"
 HASH_BEFORE=$(chain_info "b['hash']")
 [ -n "$HASH_BEFORE" ] && ok "Redakte zincirde blok var (hash ${HASH_BEFORE:0:18}...)" || bad "Zincirde blok yok"
 
@@ -88,6 +89,11 @@ step "4) Sonuç doğrulama"
 check "$(chain_info "b['hash']")" "$HASH_BEFORE" "Blok hash'i DEĞİŞMEDİ (chameleon hash)"
 check "$(chain_info "c.verify_chain()[0]")" True "Zincir bütünlüğü geçerli"
 check "$(chain_info "b['data']['ipfs_cid']")" "$NEW_CID" "Zincirdeki CID yeni belgeyi gösteriyor"
+if [ "$(chain_info "c.backend")" = besu ]; then
+  check "$(chain_info "c.c.call('verifyRecord', i)")" True "Besu sözleşmesi kaydı doğruluyor (verifyRecord)"
+  check "$(chain_info "b['version']")" 1 "Kayıt sürümü 1 (eski (r, s) artık geçersiz)"
+  echo "     Besu tx: $(json "d['besu']['tx']" < $TMP/resp.json) — $(json "d['besu']['gas_used']" < $TMP/resp.json) gas"
+fi
 $IPFS pin ls --type=recursive | grep -q "$OLD_CID" && bad "Eski CID hâlâ pinli" || ok "Eski CID pinden çıkarıldı"
 timeout 5 $IPFS block stat "$OLD_CID" >/dev/null 2>&1 && bad "Eski belge hâlâ IPFS'te" || ok "Eski belge IPFS'ten silindi (GC)"
 curl -s -o $TMP/dl.pdf -X POST $API/api/download-pdf -F license_id=$LIC -F token=$ADMIN

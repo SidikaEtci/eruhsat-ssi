@@ -57,7 +57,51 @@ def _start_k_dkg(req):
     return tch.PublicKey.from_dict(json.loads(votes.most_common(1)[0][0]))
 
 
+def threshold_collision(h, r, s, m_old, m_new, reason, authority_ids, strict=False, ledger=None):
+    """(h, r, s) açılımlı m_old için m_new'e çakışma: taze k-DKG + yetkililerden kısmi paylar.
+    Defterden bağımsız (dosya ya da Besu). ledger verilirse yetkililer kaydı kendi
+    Besu düğümlerinden okuyup m_old ve h'yi karşılaştırır.
+    Döner: (r', s', onaylayanlar, kararlar). strict=False'ta eşik yoksa RedactionDenied."""
+    hsh = int(h, 16)
+    need = PK.t + 1
+    req = {"session": secrets.token_hex(16), "m": m_old, "m_new": m_new,
+           "h": h, "r": r, "s": s, "reason": reason, "ledger": ledger}
+    kpub = _start_k_dkg(req)  # bu istek için taze, tek kullanımlık k
+    shares, decisions = [], []
+    for i in authority_ids:
+        if not strict and len(shares) == need:
+            decisions.append({"id": i, "status": "skipped", "detail": "Eşik doldu, sorulmadı"})
+            continue
+        try:
+            resp = requests.post(f"http://127.0.0.1:{port(i)}/partial", timeout=10, json=req)
+        except requests.RequestException as e:
+            if strict:
+                raise RuntimeError(f"Yetkili {i}: ulaşılamadı") from e
+            decisions.append({"id": i, "status": "unreachable", "detail": "Servise ulaşılamadı"})
+            continue
+        if resp.status_code != 200:
+            detail = resp.json().get("detail")
+            if strict:
+                raise RuntimeError(f"Yetkili {i}: {detail}")
+            decisions.append({"id": i, "status": "rejected", "detail": detail})
+            continue
+        sh = resp.json()
+        if not tch.partial_verify(PK, kpub, sh, hsh, m_new):
+            if strict:
+                raise RuntimeError(f"Yetkili {i}: geçersiz kısmi pay")
+            decisions.append({"id": i, "status": "rejected", "detail": "Geçersiz kısmi pay (ZK kanıtı tutmadı)"})
+            continue
+        shares.append(sh)
+        decisions.append({"id": i, "status": "approved", "detail": "Onayladı, kısmi pay geçerli"})
+    if not strict and len(shares) < need:
+        raise RedactionDenied(f"Yetersiz onay ({len(shares)}/{need}): değişiklik yapılmadı", decisions)
+    r_new, s_new = tch.combine(PK, kpub, shares, hsh, m_new)
+    return r_new, s_new, [int(sh["i"]) for sh in shares], decisions
+
+
 class RedactableChain:
+    backend = "file"
+
     def __init__(self, reset=False):
         self.blocks = [] if reset or not CHAIN_FILE.exists() else json.loads(CHAIN_FILE.read_text())
 
@@ -91,43 +135,11 @@ class RedactableChain:
         b = self.blocks[idx]
         m_old = msg(b)
         m_new = msg({**b, "data": new_data})
-        need = PK.t + 1
-        hsh = int(b["hash"], 16)
-        req = {"session": secrets.token_hex(16), "m": m_old, "m_new": m_new,
-               "h": b["hash"], "r": b["r"], "s": b["s"], "reason": reason}
-        kpub = _start_k_dkg(req)  # bu istek için taze, tek kullanımlık k
-        shares, decisions = [], []
-        for i in authority_ids:
-            if not strict and len(shares) == need:
-                decisions.append({"id": i, "status": "skipped", "detail": "Eşik doldu, sorulmadı"})
-                continue
-            try:
-                resp = requests.post(f"http://127.0.0.1:{port(i)}/partial", timeout=10, json=req)
-            except requests.RequestException as e:
-                if strict:
-                    raise RuntimeError(f"Yetkili {i}: ulaşılamadı") from e
-                decisions.append({"id": i, "status": "unreachable", "detail": "Servise ulaşılamadı"})
-                continue
-            if resp.status_code != 200:
-                detail = resp.json().get("detail")
-                if strict:
-                    raise RuntimeError(f"Yetkili {i}: {detail}")
-                decisions.append({"id": i, "status": "rejected", "detail": detail})
-                continue
-            sh = resp.json()
-            if not tch.partial_verify(PK, kpub, sh, hsh, m_new):
-                if strict:
-                    raise RuntimeError(f"Yetkili {i}: geçersiz kısmi pay")
-                decisions.append({"id": i, "status": "rejected", "detail": "Geçersiz kısmi pay (ZK kanıtı tutmadı)"})
-                continue
-            shares.append(sh)
-            decisions.append({"id": i, "status": "approved", "detail": "Onayladı, kısmi pay geçerli"})
-        if not strict and len(shares) < need:
-            raise RedactionDenied(f"Yetersiz onay ({len(shares)}/{need}): değişiklik yapılmadı", decisions)
-        r_new, s_new = tch.combine(PK, kpub, shares, hsh, m_new)
+        r_new, s_new, approved, decisions = threshold_collision(
+            b["hash"], b["r"], b["s"], m_old, m_new, reason, authority_ids, strict)
         b["data"], b["r"], b["s"] = new_data, hex(r_new), hex(s_new)
         b["redactions"].append({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "reason": reason,
-                                "approved_by": [s["i"] for s in shares],
+                                "approved_by": approved,
                                 "old_digest": hashlib.sha256(m_old.encode()).hexdigest()})
         self.save()
         return decisions
