@@ -212,6 +212,8 @@
             <summary>Düzeltme adım adım nasıl yapılıyor?</summary>
             <ol class="flow">
                 <li>Admin yeni (doğru) belgeyi ve <strong>düzeltme gerekçesini</strong> girer.</li>
+                <li class="tpch-only">Düzeltmeyi yapan kullanıcının cüzdanı, kaydın <strong>şifreli geçici anahtarını</strong> çözmeyi dener.
+                    Öznitelikleri kaydın politikasını sağlamıyorsa talep <strong>kurumlara hiç gitmeden</strong> reddedilir.</li>
                 <li>Yeni belge şifrelenir ve IPFS'e yüklenir; yeni bir adres (CID) oluşur.</li>
                 <li>Talep sırayla kurumlara gider. Her kurum kaydın zincirdekiyle uyuştuğunu ve gerekçeyi kontrol eder,
                     onaylarsa kendi anahtar payıyla bir <strong>kısmi pay</strong> üretir (doğruluğu sıfır bilgi kanıtıyla kontrol edilir).</li>
@@ -224,12 +226,14 @@
         <details>
             <summary>Chameleon hash nedir? (kısa teknik açıklama)</summary>
             <p>Normal hash fonksiyonlarında aynı hash'i veren başka bir içerik bulmak imkânsızdır. Chameleon hash'te ise
-                bir <strong>gizli anahtar (trapdoor)</strong> bilinirse bu mümkündür:</p>
-            <div class="formula">h = H(m) · rᵉ mod N</div>
-            <p>Burada <em>m</em> blok içeriği, <em>r</em> rastgelelik değeri, <em>N</em> 2048 bitlik RSA modülüdür.
-                Anahtarı bilen biri yeni içerik <em>m′</em> için öyle bir <em>r′</em> hesaplayabilir ki
-                H(m′)·r′ᵉ = h olur. Anahtar <strong>Shamir gizli paylaşımı</strong> ile 5 kuruma bölündüğü için
-                hiçbir kurum tek başına bunu yapamaz; anahtarın kendisi de hiçbir zaman tek bir yerde yeniden oluşturulmaz.</p>
+                bir <strong>gizli anahtar (trapdoor) x</strong> bilinirse bu mümkündür (Ateniese–de Medeiros, ayrık logaritma):</p>
+            <div class="formula">h = r − (yᴴ⁽ᵐ·ʳ⁾ · gˢ mod p) mod q,&nbsp;&nbsp; y = gˣ</div>
+            <p>Burada <em>m</em> kayıt içeriği, <em>(r, s)</em> rastgelelik değerleri, <em>p</em> 2048 bitlik asal modüldür.
+                <em>x</em>'i bilen biri yeni içerik <em>m′</em> için aynı <em>h</em>'yi veren yeni <em>(r′, s′)</em> hesaplayabilir.
+                <em>x</em> 5 kurum arasında <strong>dağıtık anahtar üretimiyle (GJKR DKG)</strong> oluşturulmuştur:
+                hiçbir kurum ve hiçbir merkez <em>x</em>'in tamamını hiçbir zaman öğrenmez; 3 kurum birlikte kısmi pay üretir.</p>
+            <p>Kayıtlar <strong>5 düğümlü Besu ağındaki bir akıllı sözleşmede</strong> durur. Sözleşme yeni <em>(r′, s′)</em>'yi
+                kendisi doğrular; geçersiz bir değişiklik zincire hiç yazılamaz.</p>
         </details>
     </div>
 
@@ -262,9 +266,26 @@
         </div>
     </div>
 
-    <!-- 3. Talep -->
+    <!-- 3. TPCH: düzeltmeyi yapan kullanıcı -->
+    <div class="card" id="tpchCard" style="display:none">
+        <h2><span class="step-badge">3</span>Düzeltmeyi yapan kullanıcı</h2>
+        <p class="lead">Kurumların onayı tek başına yetmez: düzeltmeyi yapan kişinin öznitelikleri kaydın
+            <strong>erişim politikasını</strong> da sağlamalıdır. Her kaydın kendine özel bir geçici anahtarı vardır ve bu anahtar
+            yalnızca politikaya uyan kişilerin çözebileceği şekilde (CP-ABE) şifrelenmiştir.</p>
+        <div class="threshold">
+            <div class="big">🔐</div>
+            <div>
+                <div style="font-weight:700">Kayıt politikası</div>
+                <div class="mono" id="policyText" style="opacity:.9"></div>
+            </div>
+        </div>
+        <div class="auths" id="userList"></div>
+        <div class="hint">Prototipte cüzdanlar sunucuda tutulur; gerçekte her kullanıcının anahtarı kendi cihazında olur.</div>
+    </div>
+
+    <!-- 4. Talep -->
     <div class="card">
-        <h2><span class="step-badge">3</span>Düzeltme talebi</h2>
+        <h2><span class="step-badge" id="requestBadge">3</span>Düzeltme talebi</h2>
         <p class="lead">Doğru belgeyi yükleyin ve düzeltmenin nedenini yazın. Gerekçe kurumlara iletilir ve kalıcı olarak kayda geçer.</p>
         <form id="redactForm">
             <div class="field">
@@ -291,7 +312,9 @@
                 <tr><td>Gerekçesiz talep</td><td>Gerekçeyi boş bırakın</td><td>Kurumların hepsi reddeder, hiçbir şey değişmez</td></tr>
                 <tr><td>Eşiğin altında onay</td><td>Adım 2'de yalnızca 2 kurum seçin</td><td>“Yetersiz onay (2/3)”, hiçbir şey değişmez</td></tr>
                 <tr><td>Bir kurum çevrimdışı</td><td>Bir kurum servisini kapatın, 5'ini de seçin</td><td>O kurum “ulaşılamadı” görünür, diğerleriyle 3 onay tamamlanır</td></tr>
-                <tr><td>Geçerli düzeltme</td><td>Gerekçe yazın, en az 3 kurum seçin</td><td>Belge değişir, <strong>blok hash'i aynı kalır</strong></td></tr>
+                <tr class="tpch-only"><td>Politikaya uymayan kullanıcı</td><td>Adım 3'te <em>mehmet.kaya</em> (yalnızca BELEDIYE) seçin</td><td>Kurumlara gidilmeden reddedilir, hiçbir şey değişmez</td></tr>
+                <tr><td>Geçerli düzeltme</td><td>Gerekçe yazın, en az 3 kurum seçin<span class="tpch-only">, politikaya uyan kullanıcı seçin</span></td><td>Belge değişir, <strong>blok hash'i aynı kalır</strong></td></tr>
+                <tr class="tpch-only"><td>Unutulma hakkı (KVK)</td><td>Adım 3'te <em>zeynep.demir</em> (KVK), gerekçe “KVKK silme talebi”</td><td>KVK Kurulu da düzeltebilir; düzelten kişi kayda geçer</td></tr>
             </table>
         </details>
 
@@ -314,6 +337,8 @@ let authorities = [];      // [{id, name, port, online}]
 let threshold = 3;
 let selected = new Set([1, 2, 3, 4, 5]);
 let current = null;        // seçili ruhsatın /api/redactable/{id} yanıtı
+let tpch = null;           // /api/tpch/users yanıtı (TPCH defteri değilse enabled=false)
+let selectedUid = null;
 
 const token = localStorage.getItem('auth_token');
 const user = JSON.parse(localStorage.getItem('user') || 'null');
@@ -402,6 +427,41 @@ function toggleAuth(id) {
     renderAuthorities();
 }
 
+// ── TPCH kullanıcıları ───────────────────────────────────────────────
+async function loadTpch() {
+    try {
+        const res = await fetch('/api/tpch/users');
+        tpch = res.ok ? await res.json() : null;
+    } catch { tpch = null; }
+    const on = !!(tpch && tpch.enabled);
+    document.getElementById('tpchCard').style.display = on ? 'block' : 'none';
+    document.getElementById('requestBadge').textContent = on ? '4' : '3';
+    document.querySelectorAll('.tpch-only').forEach(el => el.style.display = on ? '' : 'none');
+    if (!on) return;
+    document.getElementById('policyText').textContent = tpch.policy;
+    selectedUid = selectedUid || tpch.default_uid || tpch.users[0].uid;
+    renderUsers();
+}
+
+function renderUsers() {
+    document.getElementById('userList').innerHTML = tpch.users.map(u => `
+        <div class="auth ${u.uid === selectedUid ? 'selected' : ''}" onclick="selectUser('${esc(u.uid)}')">
+            <div class="top">
+                <span class="num">${esc(u.uid)}</span>
+                <input type="radio" name="uid" ${u.uid === selectedUid ? 'checked' : ''} onclick="event.stopPropagation();selectUser('${esc(u.uid)}')">
+            </div>
+            <div class="name">${u.attrs.map(a => `<span class="tag tag-muted">${esc(a)}</span>`).join(' ')}</div>
+            <div class="meta">${u.satisfies
+                ? '<span style="color:#15803d">✓ Politikayı sağlar</span>'
+                : '<span style="color:#b91c1c">✗ Politikayı sağlamaz</span>'}</div>
+        </div>`).join('');
+}
+
+function selectUser(uid) {
+    selectedUid = uid;
+    renderUsers();
+}
+
 // ── Ruhsat listesi ve mevcut durum ───────────────────────────────────
 async function loadLicenses(keep) {
     const sel = document.getElementById('licenseSelect');
@@ -435,10 +495,19 @@ async function loadCurrent(licenseId) {
     if (!res.ok) { box.innerHTML = `<div class="alert alert-err">${esc(data.detail)}</div>`; return; }
     current = data;
     const L = data.license, B = data.block;
+    const T = B.tpch;
     const history = B.redactions.length
-        ? `<table><tr><th>Zaman</th><th>Gerekçe</th><th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
-            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}</td><td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
+        ? `<table><tr><th>Zaman</th><th>Gerekçe</th>${T ? '<th>Düzelten</th>' : ''}<th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
+            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}</td>${T ? `<td class="mono">${esc(r.modifier || '—')}</td>` : ''}<td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
         : '<p class="hint">Bu kayıt henüz hiç düzeltilmedi.</p>';
+    const tpchRows = T ? `
+            <div class="k">Erişim politikası</div><div class="mono">${esc(T.policy)}</div>
+            <div class="k">Kaydı oluşturan / son düzelten</div><div class="mono">${esc(T.creator)} / ${esc(T.uid)}</div>
+            <div class="k">Kurum hash'i (h1)</div><div>${fullValue(T.h1)}</div>
+            <div class="k">Politika hash'i (h2)</div><div>${fullValue(T.h2)}</div>` : '';
+    const ledger = data.chain.backend && data.chain.backend.startsWith('besu')
+        ? `Besu sözleşmesi <span class="mono">${esc(short(data.chain.besu && data.chain.besu.contract, 10, 6))}</span>${T ? ' (TPCH)' : ''}`
+        : 'dosya defteri';
     box.innerHTML = `
         <h4>Ruhsat</h4>
         <div class="kv">
@@ -446,12 +515,12 @@ async function loadCurrent(licenseId) {
             <div class="k">İşletme sahibi</div><div>${esc(L.owner_name || '—')}</div>
             <div class="k">İlçe / adres</div><div>${esc(L.region || '—')} — ${esc(L.address || '—')}</div>
         </div>
-        <h4>Zincirdeki kayıt (blok #${B.block_number})</h4>
+        <h4>Zincirdeki kayıt (#${B.block_number}, ${ledger})</h4>
         <div class="kv">
-            <div class="k">Blok hash'i</div><div>${fullValue(B.hash)} <div class="hint">${data.hash_bits} bitlik chameleon hash</div></div>
+            <div class="k">${T ? 'Kayıt kimliği (bağ)' : 'Blok hash\'i'}</div><div>${fullValue(B.hash)} <div class="hint">${T ? 'sha256(h1 ‖ h2 ‖ geçici açık anahtar ‖ şifreli anahtar)' : data.hash_bits + ' bitlik chameleon hash'}</div></div>${tpchRows}
             <div class="k">Belge adresi (IPFS CID)</div><div>${fullValue(B.data.ipfs_cid)}</div>
             <div class="k">Belge özeti (SHA-256)</div><div>${fullValue(B.data.document_hash)}</div>
-            <div class="k">Zincir bütünlüğü</div><div><span class="tag ${data.chain.valid ? 'tag-ok' : 'tag-bad'}">${data.chain.valid ? '✓ Geçerli' : '✗ ' + esc(data.chain.message)}</span> <span class="hint">(${data.chain.length} blok kontrol edildi)</span></div>
+            <div class="k">Zincir bütünlüğü</div><div><span class="tag ${data.chain.valid ? 'tag-ok' : 'tag-bad'}">${data.chain.valid ? '✓ Geçerli' : '✗ ' + esc(data.chain.message)}</span> <span class="hint">(${data.chain.length} kayıt zincir dışında bağımsız doğrulandı)</span></div>
         </div>
         <div class="alert alert-info" style="margin-top:14px">Zincirde kişisel veri yok: yalnızca belgenin <strong>adresi</strong> ve <strong>özeti</strong> tutuluyor. Belgenin kendisi şifreli olarak IPFS'te.</div>
         <h4>Düzeltme geçmişi</h4>
@@ -469,6 +538,8 @@ async function submitRedaction(e) {
     const file = document.getElementById('pdfFile').files[0];
     if (!file) { alert('Yeni belgeyi (PDF) seçin.'); return; }
     if (!selected.size) { alert('Adım 2\'de en az bir kurum seçin.'); return; }
+    const useTpch = !!(tpch && tpch.enabled);
+    if (useTpch && !selectedUid) { alert('Adım 3\'te düzeltmeyi yapan kullanıcıyı seçin.'); return; }
 
     const before = {
         hash: current.block.hash,
@@ -483,6 +554,7 @@ async function submitRedaction(e) {
     form.append('token', token);
     form.append('authority_ids', ids.join(','));
     form.append('pdf_file', file);
+    if (useTpch) form.append('uid', selectedUid);
 
     const btn = document.getElementById('submitBtn');
     btn.disabled = true;
@@ -494,6 +566,8 @@ async function submitRedaction(e) {
         if (res.ok) {
             renderSuccess(data, before, ids);
             await loadLicenses(current.license.license_id);
+        } else if (res.status === 403 && data.detail && data.detail.stage === 'policy') {
+            renderPolicyDenied(data.detail);
         } else if (res.status === 403 && data.detail && data.detail.decisions) {
             renderDenied(data.detail, ids);
         } else if (res.status === 401) {
@@ -547,9 +621,10 @@ function renderSuccess(r, before, ids) {
         <h4>Ne oldu? (adım adım)</h4>
         <ul class="timeline">
             <li><span class="ic">✅</span><div><strong>Yeni belge şifrelendi ve IPFS'e yüklendi.</strong><div class="hint">Yeni adres: <span class="mono">${esc(short(r.new_cid, 14, 8))}</span></div></div></li>
+            ${r.modifier ? `<li><span class="ic">✅</span><div><strong>Politika sağlandı: ${esc(r.modifier)}</strong><div class="hint">Kullanıcının cüzdanı kaydın şifreli geçici anahtarını çözdü ve politika hash'i (h2) için yeni değerleri hesapladı; işlemi kendi anahtarıyla imzaladı.</div></div></li>` : ''}
             <li><span class="ic">✅</span><div><strong>Kurumlardan onay istendi.</strong>${renderDecisions(r.decisions, ids)}</div></li>
             <li><span class="ic">✅</span><div><strong>${r.approved_by.length} kısmi pay birleştirildi.</strong><div class="hint">Her payın doğruluğu sıfır bilgi kanıtıyla kontrol edildi; birleşen paylardan yeni rastgelelik değeri (r′) hesaplandı. Gizli anahtar hiçbir yerde yeniden oluşturulmadı.</div></div></li>
-            <li><span class="ic">${r.chain_valid ? '✅' : '❌'}</span><div><strong>Zincir güncellendi ve yeniden doğrulandı:</strong> ${r.chain_valid ? 'bütünlük geçerli.' : esc(r.chain_message)}</div></li>
+            <li><span class="ic">${r.chain_valid ? '✅' : '❌'}</span><div><strong>Zincir güncellendi ve yeniden doğrulandı:</strong> ${r.chain_valid ? 'bütünlük geçerli.' : esc(r.chain_message)}${r.besu ? `<div class="hint">Besu işlemi <span class="mono">${esc(short(r.besu.tx, 10, 6))}</span> (blok ${r.besu.block}, ${r.besu.gas_used.toLocaleString('tr-TR')} gas, kayıt sürümü ${r.besu.version}). Sözleşme yeni değerleri kendisi doğruladı.</div>` : ''}</div></li>
             <li><span class="ic">${r.old_cid_removed ? '✅' : '⚠️'}</span><div><strong>${r.old_cid_removed ? 'Eski (hatalı) belge IPFS\'ten silindi.' : 'Eski belge IPFS\'ten silinmedi.'}</strong><div class="hint">${r.old_cid_removed ? 'Pin kaldırıldı ve çöp toplama çalıştırıldı; bu düğümde eski belgeye artık erişilemez.' : (r.old_cid ? 'Eski CID başka bir kayıt tarafından kullanılıyor olabilir.' : 'Bu ruhsatın daha önce belgesi yoktu.')}</div></div></li>
         </ul>
 
@@ -590,6 +665,21 @@ function renderDenied(detail, ids) {
         </div>`);
 }
 
+function renderPolicyDenied(detail) {
+    show(`
+        <div class="banner banner-bad">
+            <h3>✗ Talep reddedildi (politika) — hiçbir şey değişmedi</h3>
+            <div><strong>${esc(detail.uid)}</strong> kaydın erişim politikasını sağlamıyor; talep kurumlara hiç gönderilmedi.</div>
+        </div>
+        <div class="alert alert-info" style="margin-top:12px">${esc(detail.message)}</div>
+        <div class="explain">
+            Bu kaydı değiştirmek için iki şey birlikte gerekir: en az ${threshold} kurumun onayı <em>ve</em> kaydın politikasını
+            sağlayan bir kullanıcı. Kullanıcının öznitelikleri yetmediği için kaydın şifreli geçici anahtarı çözülemedi.
+            Kurumlar onay verse bile sözleşme, bu anahtar olmadan hesaplanamayan politika hash'i (h2) için geçerli bir değer
+            görmeden değişikliği kabul etmez. Yüklenen yeni belge de geri silindi.
+        </div>`);
+}
+
 function renderError(msg, relogin) {
     const link = relogin ? ` <a href="/login.html?next=${encodeURIComponent('/redact')}">Giriş yap</a>` : '';
     show(`<div class="alert alert-err">${esc(msg)}${link}</div>`);
@@ -602,6 +692,7 @@ document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () =
     document.getElementById('reason').value = c.dataset.reason;
 }));
 renderAuth();
+loadTpch();
 loadAuthorities().then(() => loadLicenses());
 </script>
 </body>

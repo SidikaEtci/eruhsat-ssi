@@ -1,5 +1,6 @@
 #!/bin/bash
 # Uçtan uca test: ruhsat ver -> IPFS -> redakte zincir -> 3/5 onaylı belge düzeltme -> eski CID silindi mi.
+# TPCH defterinde ayrıca: politikaya uymayan kullanıcı reddedilir, düzelten kişi kayda geçer.
 # Önce: bash scripts/start_services.sh      Kullanım: bash scripts/test_redaction.sh
 cd "$(dirname "$0")/.."
 PY=.venv/bin/python
@@ -16,7 +17,7 @@ json() { $PY -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 step() { echo; echo "── $1"; }
 
 # Hazırlık
-for p in 5001 8000 9000 9001 9002 9003 9004 9005; do
+for p in 5001 8000 9000 9100 9001 9002 9003 9004 9005; do
   ss -ltn | grep -q ":$p " || { echo "Port $p kapalı. Önce: bash scripts/start_services.sh"; exit 1; }
 done
 $PY - "$TMP" <<'EOF'
@@ -63,13 +64,18 @@ import sys; sys.path.insert(0, 'redactable')
 from redactable.backend import get_chain
 c = get_chain(); i = c.find('$LIC'); b = c.block(i) if hasattr(c, 'block') else c.blocks[i]
 print($1)"; }
-echo "Redakte defteri: $(chain_info "c.backend")"
+BACKEND=$(chain_info "c.backend")
+echo "Redakte defteri: $BACKEND"
 HASH_BEFORE=$(chain_info "b['hash']")
+if [ "$BACKEND" = besu-tpch ]; then
+  H1_BEFORE=$(chain_info "b['tpch']['h1']"); H2_BEFORE=$(chain_info "b['tpch']['h2']")
+  check "$(chain_info "b['tpch']['creator']")" ayse.yilmaz "Kaydı ihraç eden personel imzalamış (σ_uid)"
+fi
 [ -n "$HASH_BEFORE" ] && ok "Redakte zincirde blok var (hash ${HASH_BEFORE:0:18}...)" || bad "Zincirde blok yok"
 
-redact() {  # $1 token, $2 gerekçe, $3 yetkililer -> HTTP kodu
+redact() {  # $1 token, $2 gerekçe, $3 yetkililer, $4 TPCH kullanıcısı (ops.) -> HTTP kodu
   curl -s -o $TMP/resp.json -w "%{http_code}" -X POST $API/api/redact -F license_id=$LIC \
-    -F "reason=$2" -F authority_ids=$3 -F token=$1 -F pdf_file=@$TMP/fixed.pdf; }
+    -F "reason=$2" -F authority_ids=$3 -F token=$1 -F "uid=${4:-}" -F pdf_file=@$TMP/fixed.pdf; }
 
 step "2) Yetkisiz istekler reddedilmeli"
 check "$(redact "$OFFICER" 'Adres hatasi duzeltme' 1,2,3,4,5)" 403 "Zabıta (officer) -> 403"
@@ -77,6 +83,11 @@ check "$(redact bogus 'Adres hatasi duzeltme' 1,2,3,4,5)" 401 "Geçersiz token -
 check "$(redact "$ADMIN" 'x' 1,2,3,4,5)" 403 "Gerekçesiz istek -> 403 (yetkililer onay vermez)"
 check "$(redact "$ADMIN" 'Adres hatasi duzeltme' 1,2)" 403 "Sadece 2 yetkili -> 403 (eşik 3)"
 echo "     $(json "d['detail']['message'] if isinstance(d['detail'], dict) else d['detail']" < $TMP/resp.json)"
+if [ "$BACKEND" = besu-tpch ]; then
+  check "$(redact "$ADMIN" 'Adres hatasi duzeltme' 1,2,3,4,5 mehmet.kaya)" 403 "Politikaya uymayan kullanıcı (mehmet.kaya) -> 403"
+  check "$(json "d['detail']['stage']" < $TMP/resp.json)" policy "Ret aşaması: politika (kurumlara gidilmedi)"
+  check "$(chain_info "b['data']['ipfs_cid']")" "$OLD_CID" "Reddedilen taleplerden sonra kayıt aynı"
+fi
 
 step "3) 3/5 onayla belge düzeltme (yetkili 1, 3, 5)"
 check "$(redact "$ADMIN" 'Adres hatasi duzeltme' 1,3,5)" 200 "Redaksiyon -> 200"
@@ -89,10 +100,16 @@ step "4) Sonuç doğrulama"
 check "$(chain_info "b['hash']")" "$HASH_BEFORE" "Blok hash'i DEĞİŞMEDİ (chameleon hash)"
 check "$(chain_info "c.verify_chain()[0]")" True "Zincir bütünlüğü geçerli"
 check "$(chain_info "b['data']['ipfs_cid']")" "$NEW_CID" "Zincirdeki CID yeni belgeyi gösteriyor"
-if [ "$(chain_info "c.backend")" = besu ]; then
+if [[ "$BACKEND" == besu* ]]; then
   check "$(chain_info "c.c.call('verifyRecord', i)")" True "Besu sözleşmesi kaydı doğruluyor (verifyRecord)"
   check "$(chain_info "b['version']")" 1 "Kayıt sürümü 1 (eski (r, s) artık geçersiz)"
   echo "     Besu tx: $(json "d['besu']['tx']" < $TMP/resp.json) — $(json "d['besu']['gas_used']" < $TMP/resp.json) gas"
+fi
+if [ "$BACKEND" = besu-tpch ]; then
+  check "$(chain_info "b['tpch']['h1']")" "$H1_BEFORE" "h1 (kurum hash'i) değişmedi"
+  check "$(chain_info "b['tpch']['h2']")" "$H2_BEFORE" "h2 (politika hash'i) değişmedi"
+  check "$(chain_info "b['tpch']['uid']")" ayse.yilmaz "Düzelten kullanıcı kayıtta (ayse.yilmaz)"
+  check "$(chain_info "b['redactions'][-1]['approved_by']")" "[1, 3, 5]" "Onaylayan kurumlar olayda"
 fi
 $IPFS pin ls --type=recursive | grep -q "$OLD_CID" && bad "Eski CID hâlâ pinli" || ok "Eski CID pinden çıkarıldı"
 timeout 5 $IPFS block stat "$OLD_CID" >/dev/null 2>&1 && bad "Eski belge hâlâ IPFS'te" || ok "Eski belge IPFS'ten silindi (GC)"
