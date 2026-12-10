@@ -7,9 +7,9 @@ from pathlib import Path
 
 import config
 
-WALLETS_DIR = config.DATA_ROOT / "wallets"
+WALLETS_DIR = config.DATA_DIR / "wallets"
 WALLETS_DIR.mkdir(parents=True, exist_ok=True)
-CHALLENGES_FILE = config.DATA_ROOT / "wallet_challenges.json"
+CHALLENGES_FILE = config.DATA_DIR / "wallet_challenges.json"
 
 
 def _wallet_path(address: str) -> Path:

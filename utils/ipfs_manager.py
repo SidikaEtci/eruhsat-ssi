@@ -6,6 +6,9 @@ from cryptography.hazmat.primitives import serialization
 import config
 from utils.crypto import CryptoManager, AsymmetricCrypto
 
+# ipfshttpclient 0.8.0a2 yalnızca Kubo < 0.9.0 kabul eder; Kubo 0.26 ile sürüm kontrolünü atla.
+ipfshttpclient.client.assert_version = lambda *a, **k: None
+
 PUBLIC_KEY_PATH  = Path('data/keys/public_key.pem')
 PRIVATE_KEY_PATH = Path('data/keys/private_key.pem')
 
@@ -112,3 +115,16 @@ class IPFSManager:
 
         finally:
             temp_encrypted.unlink(missing_ok=True)
+
+    def unpin_and_gc(self, ipfs_hash: str) -> bool:
+        """Eski CID'i pinden çıkar ve yerel çöp toplamayı çalıştır."""
+        try:
+            self.client.pin.rm(ipfs_hash)
+        except Exception as e:
+            print(f"   Unpin failed: {e}")
+            return False
+        try:
+            self.client.repo.gc()
+        except Exception as e:
+            print(f"   GC failed: {e}")
+        return True

@@ -207,18 +207,6 @@
             color: #721c24;
         }
 
-        .qr-container {
-            text-align: center;
-            margin-top: 20px;
-        }
-
-        .qr-container img {
-            max-width: 300px;
-            border: 3px solid #667eea;
-            border-radius: 10px;
-            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
-        }
-
         .info-box {
             background: #f8f9fa;
             padding: 15px;
@@ -295,14 +283,9 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1 data-city-title>Turkey E-License Platform</h1>
+            <h1 data-city-title>Konya E-License Platform</h1>
             <p data-city-subtitle>Blockchain-Based Digital License Management</p>
 
-            <div class="form-group" style="max-width: 320px; margin: 15px auto;">
-                <label for="citySelect" style="color:#333;">Municipality</label>
-                <select id="citySelect" style="width:100%;padding:10px;border-radius:8px;border:2px solid #e0e0e0;"></select>
-            </div>
-            
             <!-- User Status -->
             <div id="userStatus">
                 <a href="/login.html" class="btn" style="display: inline-block; padding: 8px 20px; background: #667eea; color: white; text-decoration: none; border-radius: 5px;">
@@ -317,14 +300,11 @@
                 <a href="/blockchain_explorer.html" target="_blank">
                      ️ Blockchain
                 </a>
-                <a href="/qr-gallery" target="_blank">
-                      QR Codes
-                </a>
-                <a href="/qr-reader" target="_blank">
-                      QR Reader
-                </a>
                 <a href="/wallet" target="_blank">
                       Digital Wallet
+                </a>
+                <a href="/redact" target="_blank">
+                      Belge Düzeltme (Redaksiyon)
                 </a>
             </div>
         </div>
@@ -334,7 +314,6 @@
             <div class="card">
                 <h2>Issue New License</h2>
                 <form id="issueForm">
-                    <input type="hidden" name="city_slug" id="issueCitySlug" value="">
                     <div class="form-group">
                         <label>License No *</label>
                         <input type="text" name="license_id" data-license-placeholder placeholder="e.g. 2024-KON-001" required>
@@ -366,14 +345,14 @@
                     </div>
 
                     <div class="form-group">
-                        <label>  Citizen Aries Holder DID / ID (for Digital Wallet)</label>
-                        <input type="text" name="holder_id" placeholder="did:example:citizen-123 (optional)" style="font-family: monospace;">
+                        <label>  Citizen Wallet ID (Ethereum address or DID, optional)</label>
+                        <input type="text" name="holder_id" placeholder="0x… (optional)" style="font-family: monospace;">
                     </div>
 
                     <div class="form-group">
                         <label>District *</label>
                         <select name="region" id="regionSelect" required>
-                            <option value="">Select municipality first...</option>
+                            <option value="">Select...</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -406,12 +385,6 @@
                 </div>
 
                 <div class="result" id="issueResult"></div>
-
-                <div class="qr-container" id="qrContainer" style="display:none;">
-                    <h3>QR Code</h3>
-                    <img id="qrImage" src="" alt="QR Code">
-                    <p style="margin-top: 10px; color: #666;">Can be shown to the citizen</p>
-                </div>
             </div>
 
             <!-- Verify License Card -->
@@ -442,12 +415,11 @@
         </div>
     </div>
 
-    <script src="/web/city-settings.js"></script>
+    <script src="/web/settings.js"></script>
     <script>
-        // Municipality + login
+        // Settings + login
         window.addEventListener('DOMContentLoaded', async () => {
-            await CitySettings.init();
-            document.addEventListener('city-changed', () => loadLicenses());
+            await AppSettings.init();
             const token = localStorage.getItem('auth_token');
             const user = JSON.parse(localStorage.getItem('user') || 'null');
             
@@ -491,19 +463,12 @@
             const form = e.target;
             const formData = new FormData(form);
             
-            // Use wallet endpoint if ETH address is provided
-            const holderId = (formData.get('holder_id') || '').trim();
-            const endpoint = holderId
-                ? '/api/issue-to-wallet'
-                : '/api/issue';
-            
             // Show loading
             document.getElementById('issueLoading').style.display = 'block';
             document.getElementById('issueResult').style.display = 'none';
-            document.getElementById('qrContainer').style.display = 'none';
             
             try {
-                const response = await fetch(endpoint, {
+                const response = await fetch('/api/issue', {
                     method: 'POST',
                     body: formData
                 });
@@ -521,18 +486,12 @@
                     resultDiv.innerHTML = `
                         <h3>   ${data.message}</h3>
                         <p><strong>License No:</strong> ${formData.get('license_id')}</p>
-                        ${data.data?.ipfs_hash || data.license?.ipfs_hash ? `<p><strong>IPFS Hash:</strong> ${(data.data?.ipfs_hash || data.license?.ipfs_hash).substring(0, 20)}...</p>` : ''}
-                        ${data.holder_id ? `<p><strong>  Aries Wallet Offer Sent:</strong> ${data.holder_id.slice(0,6)}…${data.holder_id.slice(-4)} — citizen must accept in <a href="/wallet" target="_blank" style="color:#f6851b">Digital Wallet</a></p>` : ''}
+                        ${data.data?.ipfs_hash ? `<p><strong>IPFS Hash:</strong> ${data.data.ipfs_hash.substring(0, 20)}...</p>` : ''}
+                        ${data.data?.holder_id ? `<p><strong>  Wallet Offer Sent:</strong> ${data.data.holder_id.slice(0,6)}…${data.data.holder_id.slice(-4)} — citizen must accept in <a href="/wallet" target="_blank" style="color:#f6851b">Digital Wallet</a></p>` : ''}
                         <div style="background: #d4edda; padding: 10px; border-radius: 5px; margin-top: 10px; border-left: 4px solid #28a745;">
                             <strong>Smart Contract:</strong> All business rules passed ✓
                         </div>
                     `;
-                    
-                    // Show QR code
-                    const qrContainer = document.getElementById('qrContainer');
-                    const qrImage = document.getElementById('qrImage');
-                    qrImage.src = `/api/qr/${formData.get('license_id')}?t=${Date.now()}`;
-                    qrContainer.style.display = 'block';
                     
                     // Reset form
                     form.reset();
@@ -573,7 +532,7 @@
                                 <p><strong>Solution:</strong></p>
                                 <ul style="margin: 10px 0; padding-left: 20px;">
                                     <li>Use a different license number</li>
-                                    <li>Example: <code>${CitySettings.getSelectedCity().license_id_example.replace('001', String(Math.floor(Math.random() * 1000)).padStart(3, '0'))}</code></li>
+                                    <li>Example: <code>${AppSettings.get().license_id_example.replace('001', String(Math.floor(Math.random() * 1000)).padStart(3, '0'))}</code></li>
                                 </ul>
                             </div>
                         `;
@@ -698,7 +657,7 @@
                         </div>
                         
                         <div style="margin-top: 20px; text-align: center;">
-                            <a href="/verify-qr/${license.license_id}" target="_blank" 
+                            <a href="/verify/${license.license_id}" target="_blank" 
                                style="background: #667eea; color: white; padding: 12px 20px; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; justify-content: center;">
                                   Detailed View
                             </a>
@@ -781,7 +740,7 @@
         // Load recent licenses
         async function loadLicenses() {
             try {
-                const response = await fetch(`/api/licenses?${CitySettings.apiQuery()}`);
+                const response = await fetch('/api/licenses');
                 const data = await response.json();
                 
                 const listDiv = document.getElementById('licenseList');

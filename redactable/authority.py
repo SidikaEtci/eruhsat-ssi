@@ -18,6 +18,8 @@ DATA = Path(__file__).parent / "data"
 SHARE_FILE = DATA / "shares" / f"share_{AUTH_ID}.json"
 PUB_FILE = DATA / "pub.json"
 LOG = DATA / f"authority_{AUTH_ID}.log"
+# Besu defterinde her kurum kaydı kendi düğümünden okur (kurum i ↔ düğüm i, RPC 8544+i)
+BESU_RPC = os.environ.get("AUTHORITY_BESU_RPC") or f"http://127.0.0.1:{8544 + AUTH_ID}"
 
 board = net.HttpBroadcast(f"http://127.0.0.1:{BOARD_PORT}")
 priv = net.HttpPrivate(AUTH_ID, port)
@@ -82,6 +84,22 @@ class Req(BaseModel):
     r: str        # mevcut r (hex)
     s: str        # mevcut s (hex)
     reason: str = ""  # düzeltme gerekçesi
+    ledger: dict | None = None  # Besu defteri: {"address", "idx"} (dosya defterinde yok)
+
+
+def _check_ledger(q: Req):
+    """Koordinatöre güvenme: eski mesaj ve h, kurumun kendi Besu düğümündeki kayıtla aynı mı?"""
+    if not q.ledger:
+        return
+    try:
+        import besu_rpc
+        c = besu_rpc.Contract(besu_rpc.Rpc(BESU_RPC, timeout=5), q.ledger["address"])
+        idx = int(q.ledger["idx"])
+        on_m, on_h = c.call("messageOf", idx), c.call("thresholdHash", idx)  # TCH ve TPCH defterinde aynı
+    except Exception as e:
+        raise HTTPException(403, f"Kayıt kendi Besu düğümümden okunamadı: {e}")
+    if on_m != q.m or int.from_bytes(on_h, "big") != int(q.h, 16):
+        raise HTTPException(403, "İstek, Besu'daki kayıtla uyuşmuyor")
 
 
 @app.get("/health")
@@ -108,6 +126,7 @@ def redact_start(q: Req):
     h = int(q.h, 16)
     if not tch.verify(pk, q.m, h, int(q.r, 16), int(q.s, 16)):
         raise HTTPException(400, "Kayıt zincirdeki hash ile uyuşmuyor")
+    _check_ledger(q)
     with k_lock:
         if q.session in k_sessions:
             raise HTTPException(409, "Bu k oturumu zaten kullanıldı")
@@ -124,6 +143,7 @@ def partial(q: Req):
     h = int(q.h, 16)
     if not tch.verify(pk, q.m, h, int(q.r, 16), int(q.s, 16)):
         raise HTTPException(400, "Kayıt zincirdeki hash ile uyuşmuyor")
+    _check_ledger(q)
     # Gercekte burada insan/kural motoru onayi olur. Prototipte: gerekce zorunlu.
     if len(q.reason.strip()) < 5:
         raise HTTPException(403, "Onay vermedi: gerekçe yetersiz (en az 5 karakter)")

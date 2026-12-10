@@ -205,6 +205,144 @@ def redact(q: Redact):
                 "after": after, "chain": _view(c)}
 
 
+# ---------------- TPCH (politika + eşik) ----------------
+_tp = {"mod": None, "mtime": None, "wallets": {}}
+TPCH_USERS = ("ayse.yilmaz", "mehmet.kaya", "zeynep.demir")
+
+
+def tpch_mod():
+    """chain_tpch, chain'deki PK'yı açılışta alır; DKG yenilenince onu da yeniden yükle."""
+    chain_mod()
+    try:
+        import chain_tpch
+    except ImportError as e:
+        raise HTTPException(409, f"TPCH modülleri yüklenemedi ({e}). Kurun: pip install -r requirements-tpch.txt")
+    if _tp["mod"] is None or _tp["mtime"] != _chain["mtime"]:
+        _tp["mod"] = importlib.reload(chain_tpch) if _tp["mod"] else chain_tpch
+        _tp["mtime"], _tp["wallets"] = _chain["mtime"], {}
+    m = _tp["mod"]
+    m.CHAIN_FILE = DATA / "demo_chain_tpch.json"
+    return m
+
+
+def _aa_up():
+    return _get("http://127.0.0.1:9100/health") is not None
+
+
+def _need_aa():
+    if not _aa_up():
+        raise HTTPException(409, "Attribute Authority (9100) kapalı. run_authorities.sh yerine: bash redactable/run_tpch.sh")
+
+
+def _wallet(m, uid):
+    if uid not in _tp["wallets"]:
+        _tp["wallets"][uid] = m.Wallet.enroll(uid)
+    return _tp["wallets"][uid]
+
+
+def _tview(m, c):
+    ok, message = c.verify_chain()
+    bad = None
+    if not ok and message.startswith("Blok "):
+        bad = int(message.split()[1].rstrip(":"))
+    blocks = []
+    for b in c.blocks:
+        t = b["tpch"]
+        blocks.append({"n": b["block_number"], "data": b["data"], "hash": short(b["hash"]),
+                       "h1": short(t["h1"]), "h2": short(t["h2"]), "r1": short(t["r1"]), "r2": short(t["r2"]),
+                       "uid": t["uid"], "policy": t["ct"]["policy"], "prev": short(b["previous_hash"]),
+                       "valid": b["block_number"] != bad, "redactions": b["redactions"]})
+    return {"valid": ok, "message": message, "blocks": blocks}
+
+
+@app.get("/api/tpch/status")
+def tpch_status():
+    try:
+        import abe
+        from attr_authority import DEFAULT_POLICY, ROSTER
+    except ImportError as e:
+        return {"available": False, "error": f"{e}. Kurun: pip install -r requirements-tpch.txt"}
+    tree = abe.parse(DEFAULT_POLICY)
+    users = [{"uid": u, "attrs": ROSTER[u], "satisfies": abe.satisfy(tree, set(ROSTER[u])) is not None}
+             for u in TPCH_USERS]
+    return {"available": True, "aa_up": _aa_up(), "policy": DEFAULT_POLICY, "users": users}
+
+
+@app.get("/api/tpch/chain")
+def tpch_chain():
+    m = tpch_mod()
+    _need_aa()
+    with _lock:
+        return _tview(m, m.TpchChain())
+
+
+@app.post("/api/tpch/reset")
+def tpch_reset():
+    """Kullanıcıları AA'ya kaydeder (σ_uid), 2 blok ekler (oluşturan: ayse.yilmaz)."""
+    m = tpch_mod()
+    _need_aa()
+    from attr_authority import DEFAULT_POLICY
+    with _lock:
+        for u in TPCH_USERS:
+            _wallet(m, u)
+        c = m.TpchChain(reset=True)
+        w = _wallet(m, "ayse.yilmaz")
+        c.add_block({"license_id": "2026-KON-001", "business": "Tekinler Cafe",
+                     "address": "YANLIS ADRES, Selcuklu"}, DEFAULT_POLICY, w)
+        c.add_block({"license_id": "2026-KON-002", "business": "Meram Kebap",
+                     "address": "Meram, Konya"}, DEFAULT_POLICY, w)
+        return _tview(m, c)
+
+
+@app.post("/api/tpch/tamper")
+def tpch_tamper(q: Tamper):
+    m = tpch_mod()
+    _need_aa()
+    with _lock:
+        c = m.TpchChain()
+        c.blocks = copy.deepcopy(c.blocks)
+        c.blocks[q.idx]["data"]["address"] = q.address
+        return _tview(m, c)
+
+
+class TRedact(BaseModel):
+    idx: int
+    address: str
+    reason: str
+    uid: str
+    authorities: list[int]
+
+
+@app.post("/api/tpch/redact")
+def tpch_redact(q: TRedact):
+    m = tpch_mod()
+    _need_aa()
+    if q.uid not in TPCH_USERS:
+        raise HTTPException(404, "Bilinmeyen kullanıcı")
+    with _lock:
+        c = m.TpchChain()
+        if not 0 <= q.idx < len(c.blocks):
+            raise HTTPException(404, "Blok yok. Önce 'Zinciri sıfırla'.")
+        w = _wallet(m, q.uid)
+        snap = lambda b: {"address": b["data"].get("address"), "hash": short(b["hash"]),  # noqa: E731
+                          **{k: short(b["tpch"][k]) for k in ("h1", "h2", "r1", "r2")}}
+        before = snap(c.blocks[q.idx])
+        stage, decisions = "ok", []
+        try:
+            decisions = c.redact(q.idx, {**c.blocks[q.idx]["data"], "address": q.address}, q.reason,
+                                 w, authority_ids=tuple(q.authorities))
+            msg_ = "Redaction yapıldı"
+        except m.PolicyDenied as e:
+            stage, msg_ = "policy", str(e)
+        except m.RedactionDenied as e:
+            stage, msg_, decisions = "threshold", str(e), e.decisions
+        except RuntimeError as e:  # k-DKG için yeterli otorite yok
+            stage, msg_ = "threshold", str(e)
+        return {"ok": stage == "ok", "stage": stage, "message": msg_, "uid": q.uid, "attrs": w.attrs,
+                "decisions": decisions, "before": before, "after": snap(c.blocks[q.idx]),
+                "chain": _tview(m, c)}
+
+
 if __name__ == "__main__":
     import uvicorn
     print("Web demo: http://localhost:8080")

@@ -14,6 +14,10 @@ except ImportError:
 
 AA_PORT = 9100
 DATA = Path(__file__).parent / "data" / "aa"
+BESU = Path(__file__).parent / "data" / "besu"
+TPCH_DEPLOY_FILE = BESU / "tpch_deployment.json"
+AA_KEY_FILE = BESU / "aa.key"  # AA'nın Besu hesabı: zincire kullanıcı yalnızca bu hesapla yazılır
+AA_BESU_RPC = os.environ.get("AA_BESU_RPC", "http://127.0.0.1:8545")
 
 # Kimin hangi özniteliğe sahip olduğu: gerçekte kurumların personel sistemi; prototipte sabit tablo.
 ROSTER = {
@@ -80,6 +84,36 @@ class AttributeAuthority:
         return abe.keygen(self.msk, self.roster[uid])
 
 
+# ---------------- Besu: kullanıcı dizininin zincirdeki kopyası ----------------
+def aa_besu_account():
+    from eth_account import Account
+    if AA_KEY_FILE.exists():
+        return Account.from_key(AA_KEY_FILE.read_text().strip())
+    acct = Account.create()
+    BESU.mkdir(parents=True, exist_ok=True)
+    AA_KEY_FILE.write_text(acct.key.hex())
+    AA_KEY_FILE.chmod(0o600)
+    return acct
+
+
+def onchain_register(aa: "AttributeAuthority", uid: str) -> str:
+    """Kayıtlı kullanıcının pk_uid'sini TpchLedger'a yazar (yalnızca AA hesabı yapabilir)."""
+    try:
+        from . import besu_rpc
+    except ImportError:
+        import besu_rpc
+    pk = aa.users.get(uid)
+    if pk is None:
+        raise PermissionError(f"{uid} AA'da kayıtlı değil")
+    dep = json.loads(TPCH_DEPLOY_FILE.read_text())
+    c = besu_rpc.Contract(besu_rpc.Rpc(AA_BESU_RPC), dep["address"], name="TpchLedger")
+    pk_b = pk.to_bytes(256, "big")
+    if c.call("userKey", uid) == pk_b:
+        return "zaten kayıtlı"
+    rc = c.transact(aa_besu_account(), dep["chain_id"], "registerUser", uid, pk_b)
+    return rc["transactionHash"]
+
+
 # ---------------- HTTP servisi ----------------
 try:
     from fastapi import FastAPI, HTTPException
@@ -120,9 +154,31 @@ if FastAPI:
     @app.post("/register")
     def register(q: RegReq):
         try:
-            return {"uid": q.uid, "attrs": _get().register(q.uid, int(q.pk, 16), q.sig)}
+            attrs = _get().register(q.uid, int(q.pk, 16), q.sig)
         except PermissionError as e:
             raise HTTPException(403, str(e))
+        onchain = None
+        if TPCH_DEPLOY_FILE.exists():  # Besu defteri kuruluysa zincirdeki dizine de yaz
+            try:
+                onchain = onchain_register(_get(), q.uid)
+            except Exception as e:
+                onchain = f"hata: {e}"
+        return {"uid": q.uid, "attrs": attrs, "onchain": onchain}
+
+    class UidReq(BaseModel):
+        uid: str
+
+    @app.post("/onchain/register")
+    def onchain_register_ep(q: UidReq):
+        """Daha önce kaydolmuş kullanıcıyı zincire yazar (sözleşme sonradan kurulduysa)."""
+        if not TPCH_DEPLOY_FILE.exists():
+            raise HTTPException(503, "TpchLedger kurulmamış")
+        try:
+            return {"uid": q.uid, "tx": onchain_register(_get(), q.uid)}
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"Besu: {e}")
 
     @app.post("/keygen")
     def keygen(q: KeyReq):

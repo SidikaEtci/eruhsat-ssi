@@ -1,5 +1,6 @@
 # Virtual Environment
 venv/
+.venv/
 
 # Python Cache
 __pycache__/
@@ -13,13 +14,14 @@ kubo/
 # SSI & IPFS Specific
 data/keys/
 data/documents/
-data/qr_codes/
 data/credentials.json
-<<<<<<< HEAD
-
-# Environment secrets
 .env
-=======
-kubo/
-*.tar.gz
->>>>>>> f0f299c9c5391e303455078c207005b38468010f
+
+# Redactable: trapdoor payları ve çalışma verisi
+redactable/shares/
+redactable/data/shares/
+redactable/data/*.log
+redactable/data/chain.json
+redactable/data/demo_chain.json
+redactable/data/besu/
+logs/

@@ -1,17 +1,8 @@
-# Core dependencies
-indy-vdr==0.3.3
-indy-credx==1.0.0
-aries-askar==0.3.0
-
 # IPFS
 ipfshttpclient==0.8.0a2
 
 # Cryptography
 cryptography>=41.0.0
-
-# QR Code
-qrcode[pil]>=7.4.2
-Pillow>=10.0.0
 
 # Web Framework
 fastapi>=0.104.0
@@ -20,5 +11,6 @@ python-multipart>=0.0.6
 
 # Utilities
 python-dotenv>=1.0.0
+requests>=2.31.0
 
 eth-account>=0.10.0
