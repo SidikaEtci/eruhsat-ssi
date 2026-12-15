@@ -62,7 +62,7 @@
         .note { margin-top: 12px; font-size: 0.86em; color: #3730a3; background: #f5f3ff; border-radius: 10px; padding: 10px 14px; }
 
         /* Sözleşmeler */
-        .contracts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .contracts { display: grid; grid-template-columns: 1fr; gap: 12px; }
         .contract { border: 2px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; }
         .contract.active { border-color: #667eea; background: #f5f3ff; }
         .contract h3 { font-size: 1.02em; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -176,8 +176,8 @@
     </div>
 
     <div class="card">
-        <h2>Akıllı sözleşmeler</h2>
-        <p class="lead">Kayıtlar ve chameleon hash doğrulaması bu sözleşmelerde. Düzeltmeyi sözleşmenin kendisi doğrular: h1 çakışması (3/5 kurum), TPCH'de ayrıca h2 çakışması (politikayı sağlayan kullanıcı) ve kullanıcı imzası.</p>
+        <h2>Akıllı sözleşme</h2>
+        <p class="lead">Ruhsat kayıtları ve chameleon hash doğrulaması bu sözleşmede. Düzeltmeyi sözleşmenin kendisi doğrular: h1 çakışması (3/5 kurum onayı), h2 çakışması (politikayı sağlayan kullanıcı) ve o kullanıcının imzası.</p>
         <div class="contracts" id="contracts"></div>
     </div>
 
@@ -205,7 +205,7 @@ const short = (s, a = 8, b = 6) => !s ? '–' : (s.length > a + b + 1 ? `${s.sli
 const nf = n => Number(n).toLocaleString('tr-TR');
 const tm = ts => ts ? new Date(ts * 1000).toLocaleTimeString('tr-TR') : '';
 const dt = ts => ts ? new Date(ts * 1000).toLocaleString('tr-TR') : '';
-const BACKENDS = { tpch: 'TPCH', besu: 'TCH', file: 'Dosya' };
+const BACKENDS = { tpch: 'TPCH', file: 'Dosya' };
 
 let lastHead = null, seenEvents = null, seenTx = new Set(), eventsBusy = false;
 
@@ -244,7 +244,7 @@ function renderStatus(s) {
             <div class="meta">RPC :${n.port}${n.online ? ` · ${n.peers} bağlantı` : ''}${n.online && max - n.block > 2 ? ' · <b>geride</b>' : ''}</div>
         </div>`).join('');
 
-    const active = { tpch: 'TpchLedger', besu: 'RedactableLedger' }[s.backend];
+    const active = { tpch: 'TpchLedger' }[s.backend];
     const recs = s.contracts.find(c => c.contract === active);
     $('sRecords').textContent = recs && recs.records != null ? `${recs.records} kayıt zincirde` : '';
     $('contracts').innerHTML = s.contracts.map(c => `

@@ -1,44 +1,37 @@
-# Redakte edilebilir defter — Besu sözleşmeleri
+# Redakte edilebilir defter — Besu sözleşmesi
 
 | Sözleşme | Python arka ucu | Redaction koşulu |
 |---|---|---|
-| `RedactableLedger.sol` (TCH) | `besu_chain.py` | 3/5 kurum (h1) |
 | `TpchLedger.sol` (TPCH) | `besu_tpch.py` | 3/5 kurum (h1), politikayı sağlayan kullanıcı (h2) ve kullanıcı imzası (σ_uid) |
 
-İkisi de `DLChameleon.sol` kütüphanesini kullanır (2048 bit CH doğrulaması ve Schnorr).
+Sözleşme `DLChameleon.sol` kütüphanesini kullanır (2048 bit CH doğrulaması ve Schnorr). Ortak
+yardımcılar (`DATA`, `RPC_URL`, ihraççı hesabı) `besu_common.py` dosyasındadır.
 
-## TCH defteri
+Sözleşme her yazmada chameleon hash'leri **kendisi doğrular**. Redaction için oy toplamaz. Bunun yerine
+aynı hash'ler için geçerli yeni açılımlar ister. h1'in trapdoor'u `x`, 5 kurum arasında GJKR DKG ile 3/5
+eşikle paylaşıldığı için h1 çakışmasını üretebilmek, en az 3 kurumun birlikte çalıştığını kanıtlar.
+Kurum *i*, redaction isteğindeki kaydı koordinatöre güvenmeden kendi düğümünden okur (RPC 8544+*i*).
 
-`RedactableLedger.sol`, Python prototipindeki (`chain.py`) defteri 5 düğümlü Besu QBFT ağına taşır.
-Sözleşme her yazmada Ateniese–de Medeiros chameleon hash'ini **kendisi doğrular**. Redaction için
-oy toplamaz. Bunun yerine aynı `h` için geçerli yeni bir `(r', s')` ister. Trapdoor `x`, 5 kurum
-arasında GJKR DKG ile 3/5 eşikle paylaşıldığı için böyle bir çakışmayı üretebilmek, en az 3 kurumun
-birlikte çalıştığını kanıtlar. Sözleşme açılımı doğrular ama hangi kurumların onay verdiğini doğrulamaz.
-`approvedBy` alanı yalnızca bilgi amaçlı olay verisidir.
-
-| | Dosya defteri (`chain.py`) | Besu (`besu_chain.py`) |
-|---|---|---|
-| Kayıt yeri | `data/chain.json` | `RedactableLedger` sözleşmesi |
-| CH doğrulaması | Python | Sözleşme (MODEXP ön derlemesi) ve zincir dışında Python |
-| Kurumun gördüğü kayıt | Koordinatörün gönderdiği | Kurum *i*, kendi düğümünden okur (RPC 8544+*i*) |
-| Eski açılımın tekrar oynatılması | Engel yok | `version` mesajda olduğu için reddedilir |
+İlk aşamadaki yalnızca h1'li TCH defteri (`RedactableLedger.sol`, `besu_chain.py`) kaldırıldı. TPCH'nin
+h1 katmanı aynı eşikli chameleon hash'tir (`tch.py`, `chain.py`). Sözleşme zincirde kalmaya devam eder
+ama proje artık onu kullanmaz; kodu git geçmişinde durur.
 
 ## Hash'e giren mesaj
 
 ```
-E-Ruhsat|besu-v1|chain=<chainId>|ledger=<adres>|idx=<n>|ver=<sürüm>|<ns(ruhsatNo)><ns(cid)><ns(özet)><ns(durum)>|prev=<sha256(önceki h)>
+E-Ruhsat|besu-tpch-v1|chain=<chainId>|ledger=<adres>|idx=<n>|ver=<sürüm>|<ns(ruhsatNo)><ns(cid)><ns(özet)><ns(durum)>|prev=<önceki kaydın bağı>
 ns(x) = <UTF-8 bayt uzunluğu>:<x>,
 ```
 
 - `chain` ve `ledger` alanları, aynı açılımın başka bir ağa ya da sözleşmeye taşınmasını engeller.
-- `prev` alanı kayıtları birbirine bağlar. Redaction `h`'yi değiştirmediği için sonraki kayıtların bağı korunur.
+- `prev` alanı kayıtları birbirine bağlar. Redaction h1, h2 ve bağı değiştirmediği için sonraki kayıtların bağı korunur.
 - `ver` her redaction'da artar. Redaction'dan sonra eski `(cid, r, s)` hâlâ eski mesajın geçerli bir
   açılımıdır. `ver` olmasaydı bu eski kayıt herkes tarafından zincire geri yazılabilirdi
   (`test_eski_acilim_tekrar_oynatilamaz`).
 - Redaction yalnızca `cid` ve `docHash` alanlarını değiştirebilir. Ruhsat numarası ve durum sabittir.
   Devir, kapanış gibi durum değişiklikleri yeni kayıt (`append`) olarak eklenir.
 - Gerekçe metni kişisel veri içerebileceği için zincire yalnızca SHA-256 özeti yazılır. Metnin kendisi
-  zincir dışında `data/besu/reasons.json` dosyasında ve kurumların kayıtlarında durur.
+  zincir dışında `data/besu/tpch_reasons.json` dosyasında ve kurumların kayıtlarında durur.
 
 ## 2048 bit aritmetik
 
@@ -74,7 +67,10 @@ Diğer tasarım kararları:
 
 ## Ölçümler (5 düğüm, QBFT, blok süresi 2 sn)
 
-| İşlem | TCH | TPCH |
+TCH sütunu, kaldırılan yalnızca h1'li defterin (`RedactableLedger`) ölçümüdür. Politika katmanının
+maliyetini göstermek için karşılaştırma olarak tutuldu.
+
+| İşlem | TCH (kaldırıldı) | TPCH |
 |---|---|---|
 | Sözleşme kurulumu | ~2.86 M | ~4.33 M |
 | `append` | ~1.86 M | ~4.95 M (2 CH, Schnorr, 8×256 bayt durum, C olayda) |
@@ -89,15 +85,14 @@ Maliyetin çoğu `g^s mod p` işleminden gelir (2047 bit üs).
 ```bash
 bash ~/besu-qbft/start.sh                         # 5 düğüm (RPC 8545-8549)
 cd redactable && ../.venv/bin/python besu/build.py # yalnızca .sol değişirse (solc 0.8.24)
-../.venv/bin/python besu_chain.py deploy          # TCH, DKG'den sonra bir kez (data/besu/deployment.json)
-../.venv/bin/python besu_tpch.py deploy           # TPCH (data/besu/tpch_deployment.json, AA hesabı aa.key)
+../.venv/bin/python besu_tpch.py deploy           # DKG'den sonra bir kez (data/besu/tpch_deployment.json, AA hesabı aa.key)
 cd .. && bash scripts/start_services.sh           # IPFS, pano, 5 kurum, AA (9100), API
-bash scripts/test_redaction.sh                    # E-Ruhsat uçtan uca (TCH)
+bash scripts/test_redaction.sh                    # E-Ruhsat uçtan uca (25 kontrol)
 cd redactable && ../.venv/bin/python demo_tpch_besu.py   # TPCH senaryoları
 ```
 
-`REDACTABLE_BACKEND=tpch|besu|file|auto` (varsayılan `auto`): TpchLedger kuruluysa TPCH, RedactableLedger
-kuruluysa TCH, ikisi de kurulu değilse dosya defteri kullanılır.
+`REDACTABLE_BACKEND=tpch|file|auto` (varsayılan `auto`): TpchLedger kuruluysa TPCH, değilse Besu'suz
+geliştirme için dosya defteri (`chain.py`, yalnızca h1) kullanılır.
 
 ## E-Ruhsat'ta TPCH
 

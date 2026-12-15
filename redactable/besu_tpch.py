@@ -22,7 +22,7 @@ import requests
 try:
     from . import abe, besu_rpc, tch, tpch
     from .attr_authority import AA_PORT, DEFAULT_POLICY, TPCH_DEPLOY_FILE, aa_besu_account
-    from .besu_chain import DATA, RPC_URL, _iso, b256, issuer_account
+    from .besu_common import DATA, RPC_URL, _iso, b256, issuer_account
     from .chain import PK, RedactionDenied, threshold_collision  # noqa: F401 (RedactionDenied: çağıranlar için)
     from .chain_tpch import PolicyDenied, Wallet  # noqa: F401
 except ImportError:
@@ -31,7 +31,7 @@ except ImportError:
     import tch
     import tpch
     from attr_authority import AA_PORT, DEFAULT_POLICY, TPCH_DEPLOY_FILE, aa_besu_account
-    from besu_chain import DATA, RPC_URL, _iso, b256, issuer_account
+    from besu_common import DATA, RPC_URL, _iso, b256, issuer_account
     from chain import PK, RedactionDenied, threshold_collision  # noqa: F401
     from chain_tpch import PolicyDenied, Wallet  # noqa: F401
 

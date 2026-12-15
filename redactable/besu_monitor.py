@@ -22,7 +22,6 @@ PORTS = [int(p) for p in os.environ.get("BESU_PORTS", "8545,8546,8547,8548,8549"
 # Sözleşmeler: (görünen ad, ABI dosyası, kurulum dosyası, gerekçe dosyası)
 CONTRACTS = [
     ("TPCH defteri", "TpchLedger", "tpch_deployment.json", "tpch_reasons.json"),
-    ("TCH defteri", "RedactableLedger", "deployment.json", "reasons.json"),
 ]
 FN_LABELS = {"append": "Kayıt ekleme", "redact": "Düzeltme (redaction)", "registerUser": "Kullanıcı kaydı"}
 

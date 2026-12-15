@@ -28,7 +28,7 @@ import besu_rpc  # noqa: E402
 import tch  # noqa: E402
 import tpch  # noqa: E402
 from attr_authority import DEFAULT_POLICY, AttributeAuthority, keygen_msg  # noqa: E402
-from besu_chain import b256  # noqa: E402
+from besu_common import b256  # noqa: E402
 from besu_tpch import BesuTpchChain, PolicyDenied, schnorr_sign, sig_digest  # noqa: E402
 from chain_tpch import Wallet  # noqa: E402
 

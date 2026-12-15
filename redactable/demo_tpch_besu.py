@@ -7,7 +7,7 @@ import time
 
 import besu_rpc
 from attr_authority import DEFAULT_POLICY
-from besu_chain import b256
+from besu_common import b256
 from besu_tpch import BesuTpchChain, PolicyDenied, RedactionDenied, Wallet
 
 short = lambda x: x[:14] + "…"  # noqa: E731

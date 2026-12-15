@@ -455,7 +455,7 @@ def tpch_users():
 
 
 def _load_chain():
-    """Seçili redakte defteri (REDACTABLE_BACKEND: besu | file | auto) ve DKG açık anahtarı."""
+    """Seçili redakte defteri (REDACTABLE_BACKEND: tpch | file | auto) ve DKG açık anahtarı."""
     try:
         from redactable.backend import get_chain
         from redactable.chain import PK

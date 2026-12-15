@@ -1,5 +1,5 @@
-"""Defter seçimi: REDACTABLE_BACKEND = tpch | besu | file | auto (varsayılan).
-auto: TpchLedger kuruluysa TPCH, RedactableLedger kuruluysa Besu (TCH), değilse dosya defteri.
+"""Defter seçimi: REDACTABLE_BACKEND = tpch | file | auto (varsayılan).
+auto: TpchLedger Besu'da kuruluysa TPCH, değilse dosya defteri (Besu'suz geliştirme için).
 
 TPCH'de her yazma bir kullanıcının cüzdanıyla imzalanır:
   ihraç     → TPCH_ISSUER_UID (varsayılan: belediye düzeltme yetkilisi)
@@ -9,12 +9,10 @@ import os
 try:
     from . import abe
     from .attr_authority import DEFAULT_POLICY, ROSTER, TPCH_DEPLOY_FILE
-    from .besu_chain import DEPLOY_FILE, BesuRedactableChain
     from .chain import RedactableChain
 except ImportError:
     import abe
     from attr_authority import DEFAULT_POLICY, ROSTER, TPCH_DEPLOY_FILE
-    from besu_chain import DEPLOY_FILE, BesuRedactableChain
     from chain import RedactableChain
 
 TPCH_ISSUER_UID = os.environ.get("TPCH_ISSUER_UID", "ayse.yilmaz")
@@ -25,11 +23,9 @@ STAFF_UID = {"admin": "ayse.yilmaz"}
 def backend_name() -> str:
     mode = os.environ.get("REDACTABLE_BACKEND", "auto").lower()
     if mode == "auto":
-        if TPCH_DEPLOY_FILE.exists():
-            return "tpch"
-        return "besu" if DEPLOY_FILE.exists() else "file"
-    if mode not in ("tpch", "besu", "file"):
-        raise ValueError(f"REDACTABLE_BACKEND: tpch | besu | file | auto (gelen: {mode})")
+        return "tpch" if TPCH_DEPLOY_FILE.exists() else "file"
+    if mode not in ("tpch", "file"):
+        raise ValueError(f"REDACTABLE_BACKEND: tpch | file | auto (gelen: {mode})")
     return mode
 
 
@@ -41,7 +37,7 @@ def get_chain():
         except ImportError:
             from besu_tpch import BesuTpchChain
         return BesuTpchChain()
-    return BesuRedactableChain() if name == "besu" else RedactableChain()
+    return RedactableChain()
 
 
 def is_tpch(chain) -> bool:
