@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Besu Ağı · Canlı İzleme</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #ea669d 0%, #fff309 100%);
+            min-height: 100vh; padding: 20px; color: #2d3748; line-height: 1.5;
+        }
+        .container { max-width: 1280px; margin: 0 auto; }
+        .card {
+            background: white; padding: 24px 26px; border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2); margin-bottom: 20px;
+        }
+        .card h2 { color: #667eea; font-size: 1.25em; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+        .card .lead { color: #718096; margin-bottom: 16px; font-size: 0.93em; }
+
+        .header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+        .header h1 { color: #4a3aa8; font-size: 1.8em; }
+        .header .sub { color: #718096; }
+        .nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .nav a {
+            color: #667eea; text-decoration: none; font-weight: 600; font-size: 0.92em;
+            padding: 5px 12px; border: 2px solid #e2e8f0; border-radius: 8px;
+        }
+        .nav a:hover { border-color: #667eea; }
+        .live {
+            display: inline-flex; align-items: center; gap: 8px; font-weight: 700;
+            padding: 8px 14px; border-radius: 999px; background: #dcfce7; color: #166534; white-space: nowrap;
+        }
+        .live.down { background: #fee2e2; color: #991b1b; }
+        .live .pulse { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; animation: pulse 1.6s infinite; }
+        .live.down .pulse { background: #ef4444; animation: none; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.6); } 70% { box-shadow: 0 0 0 9px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+        .updated { font-size: 0.8em; color: #718096; text-align: right; margin-top: 4px; }
+
+        /* Özet */
+        .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+        .stat { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; }
+        .stat .k { font-size: 0.8em; color: #718096; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+        .stat .v { font-size: 1.7em; font-weight: 800; color: #2d3748; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .stat .s { font-size: 0.8em; color: #718096; }
+        .stat.hl { background: #1e1b4b; border-color: #1e1b4b; }
+        .stat.hl .k, .stat.hl .s { color: #c7d2fe; }
+        .stat.hl .v { color: #fbbf24; }
+
+        /* Düğümler */
+        .nodes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+        .node { border: 2px solid #bbf7d0; background: #f0fdf4; border-radius: 12px; padding: 14px; }
+        .node.off { border-color: #fecaca; background: #fef2f2; }
+        .node .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+        .node .name { font-weight: 800; color: #2d3748; }
+        .node .height { font-size: 1.4em; font-weight: 800; font-variant-numeric: tabular-nums; color: #166534; }
+        .node.off .height { color: #991b1b; font-size: 1.05em; }
+        .node .meta { font-size: 0.82em; color: #4a5568; }
+        .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .dot-on { background: #22c55e; } .dot-off { background: #ef4444; }
+        .note { margin-top: 12px; font-size: 0.86em; color: #3730a3; background: #f5f3ff; border-radius: 10px; padding: 10px 14px; }
+
+        /* Sözleşmeler */
+        .contracts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .contract { border: 2px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; }
+        .contract.active { border-color: #667eea; background: #f5f3ff; }
+        .contract h3 { font-size: 1.02em; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .kv { display: grid; grid-template-columns: 130px 1fr; gap: 3px 12px; font-size: 0.88em; margin-top: 8px; }
+        .kv .k { color: #718096; }
+        .mono { font-family: 'Consolas', 'Courier New', monospace; font-size: 0.9em; word-break: break-all; }
+        .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.75em; font-weight: 700; white-space: nowrap; }
+        .tag-ok { background: #dcfce7; color: #166534; }
+        .tag-bad { background: #fee2e2; color: #991b1b; }
+        .tag-act { background: #667eea; color: white; }
+        .tag-muted { background: #edf2f7; color: #4a5568; }
+        .tag-red { background: #fef3c7; color: #92400e; }
+        .tag-app { background: #e0e7ff; color: #3730a3; }
+
+        /* Bloklar ve olaylar */
+        .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px; align-items: start; }
+        .split .card { margin-bottom: 0; }
+        .blocks { list-style: none; max-height: 640px; overflow-y: auto; }
+        .block {
+            display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: center;
+            padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; font-size: 0.9em;
+        }
+        .block + .block { margin-top: 4px; }
+        .block.empty { color: #718096; }
+        .block.empty .num { color: #a0aec0; }
+        .block .num { font-weight: 800; font-variant-numeric: tabular-nums; color: #4a3aa8; }
+        .block .time { font-size: 0.85em; color: #a0aec0; font-variant-numeric: tabular-nums; }
+        .block.tx { background: #fffbeb; border-color: #fcd34d; }
+        .block.fresh { animation: fresh 1.2s ease-out; }
+        @keyframes fresh { from { background: #e0e7ff; transform: translateY(-4px); } to { transform: none; } }
+        .txline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; }
+        .txline:hover .lbl { text-decoration: underline; }
+        .txline .lbl { font-weight: 700; color: #92400e; }
+        .events { list-style: none; max-height: 640px; overflow-y: auto; }
+        .event { border: 1px solid #e2e8f0; border-left: 5px solid #94a3b8; border-radius: 10px; padding: 12px 14px; }
+        .event + .event { margin-top: 10px; }
+        .event.redact { border-left-color: #f59e0b; }
+        .event.append { border-left-color: #667eea; }
+        .event.user { border-left-color: #22c55e; }
+        .event.fresh { animation: freshEv 2.5s ease-out; }
+        @keyframes freshEv { from { background: #fef3c7; } to { background: white; } }
+        .event .head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+        .event .title { font-weight: 800; }
+        .event .where { font-size: 0.8em; color: #718096; }
+        .event .kv { grid-template-columns: 160px 1fr; }
+        .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+        a.txlink { color: #667eea; cursor: pointer; text-decoration: none; }
+        a.txlink:hover { text-decoration: underline; }
+        .empty-msg { color: #a0aec0; text-align: center; padding: 24px 0; }
+
+        /* Bildirim ve ayrıntı */
+        #toast {
+            position: fixed; top: 20px; left: 50%; transform: translate(-50%, calc(-100% - 40px)); transition: transform .35s;
+            background: #1e1b4b; color: white; padding: 14px 22px; border-radius: 12px; z-index: 20;
+            box-shadow: 0 10px 30px rgba(0,0,0,.35); font-weight: 600; max-width: 90vw; visibility: hidden;
+        }
+        #toast.show { transform: translate(-50%, 0); visibility: visible; }
+        #toast b { color: #fbbf24; }
+        #modal { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: none; align-items: center; justify-content: center; z-index: 30; padding: 20px; }
+        #modal.show { display: flex; }
+        #modal .box { background: white; border-radius: 15px; padding: 24px; max-width: 720px; width: 100%; max-height: 85vh; overflow-y: auto; }
+        #modal .box h3 { color: #4a3aa8; margin-bottom: 10px; display: flex; justify-content: space-between; }
+        #modal .close { cursor: pointer; border: none; background: none; font-size: 1.4em; color: #718096; }
+        .err { background: #fef2f2; border-left: 5px solid #dc2626; color: #7f1d1d; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; display: none; }
+
+        @media (max-width: 1000px) {
+            .stats, .nodes { grid-template-columns: repeat(2, 1fr); }
+            .contracts, .split { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+
+    <div class="card">
+        <div class="header">
+            <div>
+                <h1>Besu Ağı · Canlı İzleme</h1>
+                <div class="sub">Hyperledger Besu · QBFT uzlaşması · 5 doğrulayıcı düğüm · E-Ruhsat redakte edilebilir defteri</div>
+                <div class="nav">
+                    <a href="/">← Ana Sayfa</a>
+                    <a href="/redact" target="_blank">Belge Düzeltme</a>
+                    <a href="/ipfs_explorer.html" target="_blank">IPFS Explorer</a>
+                </div>
+            </div>
+            <div>
+                <div id="live" class="live"><span class="pulse"></span><span id="liveText">Bağlanıyor…</span></div>
+                <div class="updated" id="updated"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="err" id="err"></div>
+
+    <div class="card">
+        <div class="stats">
+            <div class="stat hl"><div class="k">Son blok</div><div class="v" id="sHead">–</div><div class="s" id="sHeadTime">&nbsp;</div></div>
+            <div class="stat"><div class="k">Çevrimiçi düğüm</div><div class="v" id="sNodes">–</div><div class="s" id="sNodesSub">&nbsp;</div></div>
+            <div class="stat"><div class="k">Ort. blok süresi</div><div class="v" id="sBlockTime">–</div><div class="s">son bloklara göre</div></div>
+            <div class="stat"><div class="k">Doğrulayıcı</div><div class="v" id="sVal">–</div><div class="s" id="sChain">&nbsp;</div></div>
+            <div class="stat"><div class="k">Aktif defter</div><div class="v" id="sBackend" style="font-size:1.35em">–</div><div class="s" id="sRecords">&nbsp;</div></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Düğümler</h2>
+        <p class="lead">Her düğüm zincirin tam bir kopyasını tutar. Blok yükseklikleri birlikte ilerliyorsa ağ uzlaşıyor demektir.</p>
+        <div class="nodes" id="nodes"></div>
+        <div class="note">QBFT, <b>n = 5</b> doğrulayıcıyla <b>f = 1</b> hatalı ya da kapalı düğümü tolere eder (n ≥ 3f + 1).
+            Bir düğüm kapatıldığında kart kırmızıya döner, kalan 4 düğüm blok üretmeye devam eder.</div>
+    </div>
+
+    <div class="card">
+        <h2>Akıllı sözleşmeler</h2>
+        <p class="lead">Kayıtlar ve chameleon hash doğrulaması bu sözleşmelerde. Düzeltmeyi sözleşmenin kendisi doğrular: h1 çakışması (3/5 kurum), TPCH'de ayrıca h2 çakışması (politikayı sağlayan kullanıcı) ve kullanıcı imzası.</p>
+        <div class="contracts" id="contracts"></div>
+    </div>
+
+    <div class="split">
+        <div class="card">
+            <h2>Canlı bloklar</h2>
+            <p class="lead">QBFT yaklaşık 2 saniyede bir blok üretir. İşlem içeren bloklar sarı görünür; işleme tıklayınca ayrıntısı açılır.</p>
+            <ul class="blocks" id="blocks"><li class="empty-msg">Yükleniyor…</li></ul>
+        </div>
+        <div class="card">
+            <h2>Sözleşme olayları</h2>
+            <p class="lead">Sözleşmenin zincire yazdığı olaylar: kayıt ekleme, düzeltme ve kullanıcı kaydı. En yeni en üstte.</p>
+            <ul class="events" id="events"><li class="empty-msg">Yükleniyor…</li></ul>
+        </div>
+    </div>
+</div>
+
+<div id="toast"></div>
+<div id="modal"><div class="box" id="modalBox"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short = (s, a = 8, b = 6) => !s ? '–' : (s.length > a + b + 1 ? `${s.slice(0, a)}…${s.slice(-b)}` : s);
+const nf = n => Number(n).toLocaleString('tr-TR');
+const tm = ts => ts ? new Date(ts * 1000).toLocaleTimeString('tr-TR') : '';
+const dt = ts => ts ? new Date(ts * 1000).toLocaleString('tr-TR') : '';
+const BACKENDS = { tpch: 'TPCH', besu: 'TCH', file: 'Dosya' };
+
+let lastHead = null, seenEvents = null, seenTx = new Set(), eventsBusy = false;
+
+async function getJSON(url) {
+    const r = await fetch(url);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+    return body;
+}
+
+function showError(msg) { $('err').style.display = msg ? 'block' : 'none'; $('err').textContent = msg || ''; }
+
+function toast(html) {
+    $('toast').innerHTML = html;
+    $('toast').classList.add('show');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => $('toast').classList.remove('show'), 6000);
+}
+
+function renderStatus(s) {
+    const live = $('live');
+    live.classList.toggle('down', s.online === 0);
+    $('liveText').textContent = s.online === 0 ? 'Ağa ulaşılamıyor' : 'Canlı';
+    $('sNodes').textContent = `${s.online}/${s.total}`;
+    $('sNodesSub').textContent = s.online === s.total ? 'hepsi uzlaşmada' : `${s.total - s.online} düğüm kapalı`;
+    $('sVal').textContent = s.validators ? s.validators.length : '–';
+    $('sChain').textContent = s.chain_id ? `chain id ${s.chain_id}` : '';
+    $('sBackend').textContent = BACKENDS[s.backend] || s.backend;
+
+    const max = Math.max(0, ...s.nodes.filter(n => n.online).map(n => n.block));
+    $('nodes').innerHTML = s.nodes.map(n => `
+        <div class="node ${n.online ? '' : 'off'}">
+            <div class="top"><span class="name"><span class="dot ${n.online ? 'dot-on' : 'dot-off'}"></span>${esc(n.name)}</span>
+                <span class="tag ${n.online ? 'tag-ok' : 'tag-bad'}">${n.online ? 'çalışıyor' : 'kapalı'}</span></div>
+            <div class="height">${n.online ? '#' + nf(n.block) : 'yanıt yok'}</div>
+            <div class="meta">RPC :${n.port}${n.online ? ` · ${n.peers} bağlantı` : ''}${n.online && max - n.block > 2 ? ' · <b>geride</b>' : ''}</div>
+        </div>`).join('');
+
+    const active = { tpch: 'TpchLedger', besu: 'RedactableLedger' }[s.backend];
+    const recs = s.contracts.find(c => c.contract === active);
+    $('sRecords').textContent = recs && recs.records != null ? `${recs.records} kayıt zincirde` : '';
+    $('contracts').innerHTML = s.contracts.map(c => `
+        <div class="contract ${c.contract === active ? 'active' : ''}">
+            <h3><span>${esc(c.label)} <span class="mono" style="color:#718096;font-weight:400">${esc(c.contract || '')}</span></span>
+                ${c.contract === active ? '<span class="tag tag-act">E-Ruhsat bunu kullanıyor</span>' : '<span class="tag tag-muted">kurulu</span>'}</h3>
+            <div class="kv">
+                <span class="k">Adres</span><span class="mono">${esc(c.address)}</span>
+                <span class="k">Kayıt sayısı</span><span>${c.records ?? '–'}</span>
+                <span class="k">Bytecode</span><span>${c.code_bytes ? nf(c.code_bytes) + ' bayt (zincirde)' : '<span class="tag tag-bad">kod yok</span>'}</span>
+                <span class="k">Kurulduğu blok</span><span>${c.deploy_block != null ? '#' + nf(c.deploy_block) : '–'}${c.deploy_tx ? ` · <a class="txlink mono" data-tx="${esc(c.deploy_tx)}">${esc(short(c.deploy_tx))}</a>` : ''}</span>
+            </div>
+        </div>`).join('');
+}
+
+function renderBlocks(data) {
+    const blocks = data.blocks || [];
+    if (!blocks.length) { $('blocks').innerHTML = `<li class="empty-msg">${esc(data.error || 'Blok yok')}</li>`; return; }
+    const head = blocks[0];
+    $('sHead').textContent = '#' + nf(head.number);
+    $('sHeadTime').textContent = tm(head.timestamp);
+    if (blocks.length > 1) {
+        const span = blocks[0].timestamp - blocks[blocks.length - 1].timestamp;
+        $('sBlockTime').textContent = (span / (blocks.length - 1)).toFixed(1).replace('.', ',') + ' sn';
+    }
+    $('blocks').innerHTML = blocks.map(b => {
+        const fresh = lastHead !== null && b.number > lastHead ? ' fresh' : '';
+        const txs = b.transactions.map(t => `
+            <div class="txline" data-tx="${esc(t.hash)}">
+                <span class="lbl">${esc(t.label)}</span>
+                ${t.contract ? `<span class="tag tag-app">${esc(t.contract)}</span>` : ''}
+                <span class="tag ${t.success ? 'tag-ok' : 'tag-bad'}">${t.success ? 'başarılı' : 'başarısız'}</span>
+                <span style="font-size:.85em;color:#718096">${nf(t.gas_used)} gas</span>
+            </div>`).join('');
+        return `<li class="block ${b.transactions.length ? 'tx' : 'empty'}${fresh}">
+            <span class="num">#${nf(b.number)}</span>
+            <span>${b.transactions.length ? txs : `boş blok <span class="mono" style="color:#cbd5e0">${esc(short(b.hash, 10, 4))}</span>`}</span>
+            <span class="time">${tm(b.timestamp)}</span>
+        </li>`;
+    }).join('');
+    // Yeni işlem görüldüyse olayları hemen yenile
+    const newTx = blocks.flatMap(b => b.transactions).some(t => !seenTx.has(t.hash));
+    blocks.flatMap(b => b.transactions).forEach(t => seenTx.add(t.hash));
+    lastHead = head.number;
+    if (newTx) refreshEvents();
+}
+
+function eventKey(e) { return `${e.tx}:${e.log_index}`; }
+
+function renderEvent(e, fresh) {
+    const a = e.args || {};
+    const where = `blok <a class="txlink" data-tx="${esc(e.tx)}">#${nf(e.block)}</a> · ${esc(e.contract)}${e.timestamp ? ' · ' + dt(e.timestamp) : ''}`;
+    const cls = fresh ? ' fresh' : '';
+    if (e.event === 'RecordRedacted') {
+        return `<li class="event redact${cls}">
+            <div class="head"><span class="title">✏️ Belge düzeltildi · <span class="mono">${esc(a.licenseId)}</span></span><span class="where">${where}</span></div>
+            <div class="kv">
+                <span class="k">Onaylayan kurumlar</span><span class="chips"><span class="tag tag-red">${(e.approvers || []).length}/5</span>${(e.approvers || []).map(x => `<span class="tag tag-muted" title="${esc(x.name)}">${x.id}. ${esc(x.name.split(' (')[0])}</span>`).join('')}</span>
+                ${a.editor ? `<span class="k">Düzelten kullanıcı</span><span><b>${esc(a.editor)}</b> (politikayı sağladı, imzası doğrulandı)</span>` : ''}
+                <span class="k">Gerekçe</span><span>${esc(e.reason)}</span>
+                <span class="k">Kayıt sürümü</span><span>${a.version} <span style="color:#718096">(blok bağı ve hash değişmedi)</span></span>
+                <span class="k">Mesaj özeti</span><span class="mono">${esc(short(a.oldMsgDigest, 10, 4))} → ${esc(short(a.newMsgDigest, 10, 4))}</span>
+            </div></li>`;
+    }
+    if (e.event === 'RecordAppended') {
+        return `<li class="event append${cls}">
+            <div class="head"><span class="title">📄 Ruhsat kaydı eklendi · <span class="mono">${esc(a.licenseId)}</span></span><span class="where">${where}</span></div>
+            <div class="kv">
+                <span class="k">Kayıt no</span><span>${a.idx}</span>
+                <span class="k">Durum</span><span>${esc(a.status)}</span>
+                ${a.creator ? `<span class="k">Oluşturan</span><span><b>${esc(a.creator)}</b></span>` : ''}
+                ${a.policy ? `<span class="k">Düzeltme politikası</span><span class="mono">${esc(a.policy)}</span>` : ''}
+                ${a.ct && a.ct.bytes ? `<span class="k">Şifreli trapdoor</span><span>${nf(a.ct.bytes)} bayt CP-ABE şifre metni</span>` : ''}
+            </div></li>`;
+    }
+    if (e.event === 'UserRegistered') {
+        return `<li class="event user${cls}">
+            <div class="head"><span class="title">👤 Kullanıcı kaydı · ${esc(a.uid)}</span><span class="where">${where}</span></div>
+            <div class="kv"><span class="k">Açık anahtar özeti</span><span class="mono">${esc(short(a.pkDigest, 12, 6))}</span></div></li>`;
+    }
+    return `<li class="event"><div class="head"><span class="title">${esc(e.event)}</span><span class="where">${where}</span></div></li>`;
+}
+
+let eventsAgain = false;
+async function refreshEvents() {
+    if (eventsBusy) { eventsAgain = true; return; }  // bitince bir kez daha çalışır
+    eventsBusy = true;
+    eventsAgain = false;
+    try {
+        const data = await getJSON('/api/besu/events?limit=40');
+        const evs = data.events || [];
+        const first = seenEvents === null;
+        const prev = seenEvents || new Set();
+        const fresh = evs.filter(e => !prev.has(eventKey(e)));
+        seenEvents = new Set(evs.map(eventKey));
+        $('events').innerHTML = evs.length
+            ? evs.map(e => renderEvent(e, !first && fresh.includes(e))).join('')
+            : `<li class="empty-msg">${esc(data.error || 'Henüz olay yok')}</li>`;
+        if (!first && fresh.length) {
+            const e = fresh[0];
+            const what = { RecordRedacted: 'Düzeltme', RecordAppended: 'Yeni ruhsat kaydı', UserRegistered: 'Kullanıcı kaydı' }[e.event] || e.event;
+            toast(`⛓️ ${esc(what)} zincire yazıldı: <b>${esc(e.args.licenseId || e.args.uid || '')}</b> · blok #${nf(e.block)}`);
+        }
+    } catch (err) {
+        $('events').innerHTML = `<li class="empty-msg">${esc(err.message)}</li>`;
+    } finally {
+        eventsBusy = false;
+        if (eventsAgain) refreshEvents();
+    }
+}
+
+async function openTx(hash) {
+    $('modalBox').innerHTML = '<p>Yükleniyor…</p>';
+    $('modal').classList.add('show');
+    try {
+        const t = await getJSON('/api/besu/tx/' + encodeURIComponent(hash));
+        $('modalBox').innerHTML = `
+            <h3><span>İşlem: ${esc(t.label)}</span><button class="close" onclick="closeModal()">×</button></h3>
+            <div class="kv" style="grid-template-columns:150px 1fr">
+                <span class="k">Durum</span><span><span class="tag ${t.success ? 'tag-ok' : 'tag-bad'}">${t.success ? 'başarılı (status 0x1)' : 'başarısız'}</span></span>
+                <span class="k">İşlem hash'i</span><span class="mono">${esc(t.hash)}</span>
+                <span class="k">Blok</span><span>#${nf(t.block)}</span>
+                <span class="k">Gönderen</span><span class="mono">${esc(t.from)}</span>
+                <span class="k">Alıcı</span><span class="mono">${t.to ? esc(t.to) : '(yeni sözleşme)'}${t.contract ? ` · ${esc(t.contract)}` : ''}</span>
+                <span class="k">Fonksiyon</span><span class="mono">${esc(t.function || '–')}</span>
+                <span class="k">Calldata</span><span>${nf(t.input_bytes)} bayt</span>
+                <span class="k">Harcanan gas</span><span>${nf(t.gas_used)}</span>
+            </div>
+            ${t.events && t.events.length ? `<h4 style="margin:16px 0 8px">Ürettiği olaylar</h4><ul class="events">${t.events.map(e => renderEvent(e, false)).join('')}</ul>` : ''}`;
+    } catch (err) {
+        $('modalBox').innerHTML = `<h3><span>İşlem</span><button class="close" onclick="closeModal()">×</button></h3><p>${esc(err.message)}</p>`;
+    }
+}
+function closeModal() { $('modal').classList.remove('show'); }
+$('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('click', e => {
+    const el = e.target.closest('[data-tx]');
+    if (el) { e.preventDefault(); openTx(el.dataset.tx); }
+});
+
+async function tick() {
+    try {
+        const [status, blocks] = await Promise.all([getJSON('/api/besu/status'), getJSON('/api/besu/blocks?count=15')]);
+        renderStatus(status);
+        renderBlocks(blocks);
+        showError('');
+        $('updated').textContent = 'son güncelleme ' + new Date().toLocaleTimeString('tr-TR');
+    } catch (err) {
+        $('live').classList.add('down');
+        $('liveText').textContent = 'Ağa ulaşılamıyor';
+        showError('Besu okunamadı: ' + err.message);
+    }
+}
+
+tick();
+refreshEvents();
+setInterval(tick, 2000);
+setInterval(refreshEvents, 15000);
+</script>
+</body>
+</html>
