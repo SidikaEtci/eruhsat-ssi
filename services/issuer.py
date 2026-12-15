@@ -96,11 +96,16 @@ class LicenseIssuer:
     # HOOKS / HELPERS
     # ------------------------------------------------------------------ #
     def _add_redactable_record(self, license_id: str, ipfs_hash: str, document_hash: str):
-        """Redakte edilebilir zincire CID + belge özeti yazar (hata ihracı durdurmaz)."""
+        """Redakte edilebilir zincire CID + belge özeti yazar (hata ihracı durdurmaz).
+        TPCH defterinde kayıt, ihraç eden personelin cüzdanıyla imzalanır ve politika ile şifrelenir."""
         try:
-            from redactable.backend import get_chain
-            chain = get_chain()
-            b = chain.add_license_record(license_id, ipfs_hash, document_hash)
+            from redactable import backend
+            chain = backend.get_chain()
+            if backend.is_tpch(chain):
+                b = chain.add_license_record(license_id, ipfs_hash, document_hash,
+                                             backend.wallet(backend.TPCH_ISSUER_UID))
+            else:
+                b = chain.add_license_record(license_id, ipfs_hash, document_hash)
             print(f"   Redactable chain [{chain.backend}]: kayıt {b['block_number']} ({b['hash'][:18]}...)")
             return b
         except Exception as exc:
@@ -116,10 +121,13 @@ class LicenseIssuer:
         new_pdf_path: str,
         reason: str,
         authority_ids=(1, 2, 3, 4, 5),
+        uid: str | None = None,
     ) -> dict:
         """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
-        eski CID'i siler. Blok hash'i değişmez."""
-        from redactable.backend import get_chain
+        eski CID'i siler. Blok hash'i değişmez.
+        TPCH defterinde uid (işlemi yapan kullanıcı) kaydın politikasını da sağlamalıdır;
+        sağlamıyorsa kurumlara gidilmeden PolicyDenied fırlatılır."""
+        from redactable import backend
 
         info = self.get_license(license_id)
         if not info:
@@ -129,9 +137,18 @@ class LicenseIssuer:
         new_cid, new_doc_hash = res["ipfs_hash"], res["document_hash"]
 
         try:
-            out = get_chain().redact_license_record(
-                license_id, new_cid, new_doc_hash, reason, authority_ids
-            )
+            chain = backend.get_chain()
+            if backend.is_tpch(chain):
+                if not uid:
+                    raise ValueError("TPCH defterinde düzeltmeyi yapan kullanıcı (uid) gerekli")
+                out = chain.redact_license_record(
+                    license_id, new_cid, new_doc_hash, reason, backend.wallet(uid), authority_ids
+                )
+            else:
+                out = chain.redact_license_record(
+                    license_id, new_cid, new_doc_hash, reason, authority_ids
+                )
+            out["backend"] = chain.backend
         except Exception:
             self.ipfs.unpin_and_gc(new_cid)   # onay yoksa yeni yüklemeyi geri al
             raise

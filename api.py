@@ -382,8 +382,10 @@ def redact_document_endpoint(
     token: str = Form(...),
     authority_ids: str = Form("1,2,3,4,5"),
     pdf_file: UploadFile = File(...),
+    uid: str = Form(""),  # TPCH: düzeltmeyi yapan kullanıcı (boşsa oturum kullanıcısının karşılığı)
 ):
-    """Belgeyi 3/5 yetkili onayıyla değiştirir; blok hash'i aynı kalır."""
+    """Belgeyi 3/5 yetkili onayıyla değiştirir; blok hash'i aynı kalır.
+    TPCH defterinde ayrıca uid'nin öznitelikleri kaydın politikasını sağlamalıdır."""
     user = auth_manager.verify_token(token)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
@@ -403,22 +405,48 @@ def redact_document_endpoint(
     if not info:
         raise HTTPException(status_code=404, detail="License not found")
 
+    from redactable import backend
+    from redactable.attr_authority import ROSTER
+    uid = uid.strip() or backend.STAFF_UID.get(user["username"], "")
+    if uid and uid not in ROSTER:
+        raise HTTPException(status_code=400, detail=f"Bilinmeyen kullanıcı: {uid}")
+
     new_pdf = config.DOCUMENTS_DIR / f"{license_id}_redacted.pdf"
     with open(new_pdf, "wb") as file:
         shutil.copyfileobj(pdf_file.file, file)
+    from redactable.chain_tpch import PolicyDenied
     try:
-        result = issuer.redact_document(license_id, str(new_pdf), reason, ids)
+        result = issuer.redact_document(license_id, str(new_pdf), reason, ids, uid=uid or None)
+    except PolicyDenied as exc:
+        # Kullanıcı kaydın şifreli trapdoor'unu çözemedi: kurumlara hiç gidilmedi
+        raise HTTPException(status_code=403, detail={
+            "stage": "policy", "message": str(exc), "uid": uid, "decisions": [],
+        }) from exc
     except PermissionError as exc:
         # Eşik sağlanamadı: arayüz her kurumun kararını gösterir
         raise HTTPException(status_code=403, detail={
-            "message": str(exc), "decisions": getattr(exc, "decisions", []),
+            "stage": "threshold", "message": str(exc), "decisions": getattr(exc, "decisions", []),
         }) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Redaction failed: {exc}") from exc
     finally:
         new_pdf.unlink(missing_ok=True)
 
-    return {"success": True, "redacted_by": user["username"], **result}
+    return {"success": True, "redacted_by": user["username"], "uid": uid or None, **result}
+
+
+@app.get("/api/tpch/users")
+def tpch_users():
+    """TPCH kullanıcıları, öznitelikleri ve kaydın politikasını sağlayıp sağlamadıkları."""
+    from redactable import backend
+    from redactable.attr_authority import DEFAULT_POLICY
+    try:
+        name = backend.backend_name()
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"enabled": name == "tpch", "backend": name, "policy": DEFAULT_POLICY,
+            "issuer_uid": backend.TPCH_ISSUER_UID, "default_uid": backend.STAFF_UID.get("admin"),
+            "users": backend.tpch_users()}
 
 
 def _load_chain():
@@ -483,7 +511,7 @@ def get_redactable_record(license_id: str):
         raise HTTPException(status_code=404, detail="Bu ruhsatın redakte edilebilir zincirde kaydı yok")
     b = chain.block(idx) if hasattr(chain, "block") else chain.blocks[idx]
     valid, valid_msg = chain.verify_chain()
-    length = chain.c.call("count") if chain.backend == "besu" else len(chain.blocks)
+    length = chain.c.call("count") if chain.backend.startswith("besu") else len(chain.blocks)
     lic = issuer.get_license_info(license_id) or {}
     return {
         "license": {k: lic.get(k) for k in (
@@ -497,6 +525,7 @@ def get_redactable_record(license_id: str):
             "data": b["data"],
             "redactions": b.get("redactions", []),
             "version": b.get("version"),
+            "tpch": b.get("tpch"),
         },
         "chain": {"valid": valid, "message": valid_msg, "length": length,
                   "backend": chain.backend, "besu": b.get("besu")},

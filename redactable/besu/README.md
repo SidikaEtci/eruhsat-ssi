@@ -96,7 +96,21 @@ bash scripts/test_redaction.sh                    # E-Ruhsat uçtan uca (TCH)
 cd redactable && ../.venv/bin/python demo_tpch_besu.py   # TPCH senaryoları
 ```
 
-`REDACTABLE_BACKEND=besu|file|auto` (varsayılan `auto`): sözleşme kuruluysa Besu, kurulu değilse dosya defteri kullanılır.
+`REDACTABLE_BACKEND=tpch|besu|file|auto` (varsayılan `auto`): TpchLedger kuruluysa TPCH, RedactableLedger
+kuruluysa TCH, ikisi de kurulu değilse dosya defteri kullanılır.
+
+## E-Ruhsat'ta TPCH
+
+- **İhraç:** kayıt, ihraç eden personelin cüzdanıyla imzalanır (`TPCH_ISSUER_UID`, varsayılanı
+  `ayse.yilmaz`). Kaydın geçici trapdoor'u varsayılan politikayla şifrelenir.
+- **Düzeltme (`/redact`):** admin düzeltmeyi yapan kullanıcıyı seçer (`uid`). Seçim yapılmazsa
+  oturum kullanıcısının karşılığı kullanılır (`admin` → `ayse.yilmaz`). Politikayı sağlamayan bir
+  kullanıcının talebi, kurumlara hiç gitmeden `403 {"stage": "policy"}` ile reddedilir.
+  Eşik sağlanamazsa yanıt `403 {"stage": "threshold", "decisions": [...]}` olur.
+- **Kayıt detayı:** `/api/redactable/{id}` yanıtında politika, kaydı oluşturan ve son düzelten
+  kullanıcı, h1/h2 değerleri ve her düzeltmeyi kimin yaptığı yer alır.
+- `scripts/test_redaction.sh` TPCH defterinde 25 kontrol yapar: politika reddi, h1/h2'nin değişmemesi
+  ve düzelten kişinin kayda geçmesi bunlardan bazıları.
 DKG yenilenirse `y` değişir. Bu durumda `deploy --force` ile yeni sözleşme kurulmalıdır.
 
 ## Sınırlar
@@ -105,8 +119,9 @@ DKG yenilenirse `y` değişir. Bu durumda `deploy --force` ile yeni sözleşme k
   Unutulma hakkı bu yüzden şu üç önleme dayanır: zincire kişisel veri yazılmaz, belge şifreli
   olarak IPFS'te durur ve redaction sonrasında eski CID IPFS'ten silinir (unpin + GC). Sözleşme
   yalnızca güncel durumu düzeltir. Bu sınır tezde tartışılmalıdır.
-- E-Ruhsat uygulaması (`/api/redact`) hâlâ TCH defterini kullanıyor. TPCH için web arayüzünde
-  kullanıcı cüzdanının seçilmesi gerekiyor.
+- Prototipte kullanıcı cüzdanları (`data/wallet/`) sunucuda tutuluyor ve E-Ruhsat'ta düzeltmeyi yapan
+  kullanıcı arayüzden seçiliyor. Gerçek kullanımda anahtarlar kullanıcının cihazında olmalı ve
+  çözme ile imzalama orada yapılmalı.
 - Prototipte tek bir öznitelik otoritesi var ve roster sabit. Makaledeki çoklu otorite yapısı uygulanmadı.
 - Sözleşme `approvedBy` alanını doğrulamaz, bu alan yalnızca bilgi amaçlıdır. Kurumların onay verdiğinin
   kanıtı h1 çakışmasıdır.
