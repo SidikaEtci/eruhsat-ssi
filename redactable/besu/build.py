@@ -1,4 +1,4 @@
-"""Sözleşmeleri derler → <Ad>.json (abi + bytecode): RedactableLedger (TCH), TpchLedger (TPCH).
+"""Sözleşmeyi derler → TpchLedger.json (abi + bytecode).
 Çalışma zamanında solc gerekmez; derlenmiş çıktı depoda tutulur.
 Kullanım: python besu/build.py   (solc: $SOLC, PATH ya da Hardhat önbelleği)"""
 import glob
@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
-CONTRACTS = ("RedactableLedger", "TpchLedger")
-SOURCES = ("DLChameleon.sol", "RedactableLedger.sol", "TpchLedger.sol")
+CONTRACTS = ("TpchLedger",)
+SOURCES = ("DLChameleon.sol", "TpchLedger.sol")
 VERSION = "0.8.24"
 
 

@@ -20,7 +20,7 @@ class Reverted(RuntimeError):
     """İşlem sözleşme tarafından reddedildi (require)."""
 
 
-def artifact(name="RedactableLedger"):
+def artifact(name="TpchLedger"):
     return json.loads((BUILD / f"{name}.json").read_text())
 
 
@@ -89,7 +89,7 @@ class Rpc:
 
 
 class Contract:
-    def __init__(self, rpc: Rpc, address: str, abi=None, name="RedactableLedger"):
+    def __init__(self, rpc: Rpc, address: str, abi=None, name="TpchLedger"):
         self.rpc, self.address = rpc, to_checksum_address(address)
         self.abi = abi or artifact(name)["abi"]
         self.fns = {f["name"]: f for f in self.abi if f["type"] == "function"}
@@ -129,7 +129,7 @@ class Contract:
         return out
 
 
-def deploy(rpc: Rpc, account, chain_id: int, *ctor_args, name="RedactableLedger") -> tuple[str, dict]:
+def deploy(rpc: Rpc, account, chain_id: int, *ctor_args, name="TpchLedger") -> tuple[str, dict]:
     art = artifact(name)
     ctor = next((x for x in art["abi"] if x["type"] == "constructor"), {"inputs": []})
     data = bytes.fromhex(art["bytecode"][2:]) + encode([_abi_type(i) for i in ctor["inputs"]], list(ctor_args))

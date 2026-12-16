@@ -1,7 +1,7 @@
 #!/bin/bash
 # IPFS daemon, ilan panosu (9000), 5 yetkili servisi (9001-9005), öznitelik otoritesi (9100)
 # ve API'yi (8000) arka planda başlatır.
-# Redakte defteri: Besu sözleşmesi kuruluysa Besu (~/besu-qbft/start.sh ile ağ ayakta olmalı), değilse dosya.
+# Redakte defteri: TpchLedger kuruluysa Besu üzerinde TPCH (~/besu-qbft/start.sh ile ağ ayakta olmalı), değilse dosya.
 # Kullanım: bash scripts/start_services.sh        Durdurma: bash scripts/start_services.sh stop
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -32,12 +32,12 @@ fi
 [ -x "$PY/python" ] || { echo "HATA: .venv yok. Önce: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt requests"; exit 1; }
 [ -f redactable/data/pub.json ] || { echo "HATA: DKG anahtarı yok. Önce: cd redactable && ./run_authorities.sh (ilk açılışta GJKR DKG çalışır)"; exit 1; }
 
-if [ -f redactable/data/besu/deployment.json ] && [ "${REDACTABLE_BACKEND:-auto}" != "file" ]; then
+if [ -f redactable/data/besu/tpch_deployment.json ] && [ "${REDACTABLE_BACKEND:-auto}" != "file" ]; then
   RPC=${BESU_RPC:-http://127.0.0.1:8545}
   curl -s -m 3 -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' "$RPC" | grep -q result \
     || { echo "HATA: Besu düğümüne ulaşılamadı ($RPC). Önce: bash ~/besu-qbft/start.sh"; exit 1; }
-  echo "Redakte defteri: Besu ($RPC)"
+  echo "Redakte defteri: TPCH, Besu ($RPC)"
 else
   echo "Redakte defteri: dosya (redactable/data/chain.json)"
 fi

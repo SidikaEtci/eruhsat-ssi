@@ -165,6 +165,11 @@ async def redact_page():
     return _serve_html("redact.html")
 
 
+@app.get("/besu", response_class=HTMLResponse)
+async def besu_page():
+    return _serve_html("besu.html")
+
+
 @app.get("/verify/{license_id}", response_class=HTMLResponse)
 async def verify_page(license_id: str):
     return _serve_html("verify.html")
@@ -450,7 +455,7 @@ def tpch_users():
 
 
 def _load_chain():
-    """Seçili redakte defteri (REDACTABLE_BACKEND: besu | file | auto) ve DKG açık anahtarı."""
+    """Seçili redakte defteri (REDACTABLE_BACKEND: tpch | file | auto) ve DKG açık anahtarı."""
     try:
         from redactable.backend import get_chain
         from redactable.chain import PK
@@ -531,6 +536,43 @@ def get_redactable_record(license_id: str):
                   "backend": chain.backend, "besu": b.get("besu")},
         "hash_bits": (tch.Q.bit_length() + 7) // 8 * 8,
     }
+
+
+# ==================== BESU İZLEME ====================
+
+def _besu_monitor(fn, *args):
+    from redactable import besu_monitor
+    try:
+        return getattr(besu_monitor, fn)(*args)
+    except Exception as exc:  # düğümler kapalı, RPC hatası vb.
+        raise HTTPException(status_code=503, detail=f"Besu okunamadı: {exc}") from exc
+
+
+@app.get("/api/besu/status")
+def besu_status():
+    """5 düğümün blok yüksekliği ve bağlantıları, doğrulayıcılar, kurulu sözleşmeler."""
+    return _besu_monitor("status")
+
+
+@app.get("/api/besu/blocks")
+def besu_blocks(count: int = 15):
+    """Son bloklar; işlemler sözleşme fonksiyonuyla birlikte çözülmüş halde."""
+    return _besu_monitor("blocks", max(1, min(count, 50)))
+
+
+@app.get("/api/besu/events")
+def besu_events(limit: int = 30):
+    """Sözleşme olayları (kayıt ekleme, düzeltme, kullanıcı kaydı), en yeni önce."""
+    return _besu_monitor("events", max(1, min(limit, 200)))
+
+
+@app.get("/api/besu/tx/{tx_hash}")
+def besu_tx(tx_hash: str):
+    """Tek işlemin ayrıntısı: fonksiyon, gas, ürettiği olaylar."""
+    result = _besu_monitor("tx", tx_hash)
+    if not result:
+        raise HTTPException(status_code=404, detail="İşlem bulunamadı")
+    return result
 
 
 # ==================== WALLET API ====================
