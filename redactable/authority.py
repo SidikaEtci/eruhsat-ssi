@@ -1,5 +1,7 @@
 """Trapdoor Authority servisi. Calistir: AUTH_ID=1 DKG_SESSION=setup-1 uvicorn authority:app --port 9001
-Dealer yok: ilk açılışta diğer otoritelerle GJKR DKG çalıştırır, x_i yalnızca bu serviste kalır."""
+Dealer yok: ilk açılışta diğer otoritelerle GJKR DKG çalıştırır, x_i yalnızca bu serviste kalır.
+DKG duyuruları Besu'daki DkgBoard sözleşmesine yazılır (besu_dkg.py). DKG_BOARD=http yalnızca
+Besu'suz geliştirme içindir (board.py, dosya defteri)."""
 import json, os, threading, time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,14 +21,19 @@ SESSION = os.environ.get("DKG_SESSION", "setup")
 DATA = Path(__file__).parent / "data"
 SHARE_FILE = DATA / "shares" / f"share_{AUTH_ID}.json"
 SIGN_FILE = DATA / "shares" / f"sign_{AUTH_ID}.json"  # onay imzası anahtarı (DKG payından ayrı)
+BOARD_KEY_FILE = DATA / "shares" / f"besu_{AUTH_ID}.json"  # pano hesabı + gizli pay şifre anahtarı
 PUB_FILE = DATA / "pub.json"
 LOG = DATA / f"authority_{AUTH_ID}.log"
 # Besu defterinde her kurum kaydı kendi düğümünden okur (kurum i ↔ düğüm i, RPC 8544+i)
 BESU_RPC = os.environ.get("AUTHORITY_BESU_RPC") or f"http://127.0.0.1:{8544 + AUTH_ID}"
 
-board = net.HttpBroadcast(f"http://127.0.0.1:{BOARD_PORT}")
-priv = net.HttpPrivate(AUTH_ID, port)
-state = {"pk": None, "x": None, "error": None, "sign": None}
+BOARD_MODE = os.environ.get("DKG_BOARD", "besu")
+if BOARD_MODE not in ("besu", "http"):
+    raise SystemExit(f"DKG_BOARD besu ya da http olmalı (gelen: {BOARD_MODE})")
+if BOARD_MODE == "besu":
+    import besu_dkg
+
+state = {"pk": None, "x": None, "error": None, "sign": None, "identity": None}
 k_sessions, k_lock = {}, threading.Lock()  # tek kullanımlık k payları
 
 
@@ -49,6 +56,56 @@ def _sign_key() -> kanit.SignKey:
     return state["sign"]
 
 
+_board, _board_lock = {"mtime": None, "obj": None}, threading.Lock()
+
+
+def _identity():
+    """Kurumun pano hesabı: açık kısmı DkgBoard kurulurken zincire yazılır (GET /dkgkey)."""
+    if state["identity"] is None:
+        if BOARD_KEY_FILE.exists():
+            state["identity"] = besu_dkg.Identity.from_dict(json.loads(BOARD_KEY_FILE.read_text()))
+        else:
+            state["identity"] = besu_dkg.Identity.new()
+            _write_private(BOARD_KEY_FILE, state["identity"].to_dict())
+    return state["identity"]
+
+
+def _get_board():
+    """Yayın kanalı. Pano yeniden kurulursa (deploy) yeni adresi kendiliğinden alır."""
+    if BOARD_MODE == "http":
+        return net.HttpBroadcast(f"http://127.0.0.1:{BOARD_PORT}")
+    with _board_lock:
+        f = besu_dkg.DEPLOY_FILE
+        mtime = f.stat().st_mtime_ns if f.exists() else None
+        if _board["obj"] is None or _board["mtime"] != mtime:
+            _board.update(obj=besu_dkg.load_board(BESU_RPC, AUTH_ID, _identity()), mtime=mtime)
+        return _board["obj"]
+
+
+def _seal(session, rnd, receiver, payload):
+    return _identity().seal(_get_board(), session, rnd, AUTH_ID, receiver, payload)
+
+
+priv = net.HttpPrivate(AUTH_ID, port, seal=_seal if BOARD_MODE == "besu" else None)
+
+
+def _run_dkg(session: str, http_timeout: float) -> dkg.DKGResult:
+    timeout = besu_dkg.PRIVATE_TIMEOUT if BOARD_MODE == "besu" else http_timeout
+    return dkg.DKGParty(AUTH_ID, N, T, session, _get_board(), priv, timeout=timeout).run()
+
+
+def _wait_board():
+    """İlk kurulumda pano, kurum hesapları belli olduktan sonra kurulur: hazır olana kadar bekle."""
+    while True:
+        try:
+            _get_board()
+            state["error"] = None
+            return
+        except Exception as e:  # kurulmamış, başka kurumlara ait ya da düğüme ulaşılamıyor
+            state["error"] = str(e)
+            time.sleep(1)
+
+
 def _setup():
     """Pay varsa yükle; yoksa x için DKG çalıştır."""
     _sign_key()
@@ -57,7 +114,8 @@ def _setup():
             state["x"] = int(json.loads(SHARE_FILE.read_text())["x"], 16)
             state["pk"] = tch.PublicKey.from_dict(json.loads(PUB_FILE.read_text()))
             return
-        res = dkg.DKGParty(AUTH_ID, N, T, f"x:{SESSION}", board, priv, timeout=60).run()
+        _wait_board()
+        res = _run_dkg(f"x:{SESSION}", http_timeout=60)
         _write_private(SHARE_FILE, {"i": AUTH_ID, "x": hex(res.x_i), "x2": hex(res.xp_i)})
         tmp = PUB_FILE.with_suffix(f".{AUTH_ID}.tmp")  # herkes aynı içeriği yazar
         tmp.write_text(json.dumps(res.pub.to_dict(), indent=2))
@@ -71,6 +129,8 @@ def _setup():
 
 @asynccontextmanager
 async def lifespan(_app):
+    if BOARD_MODE == "besu":
+        _identity()  # istekler gelmeden önce bir kez üretilsin
     threading.Thread(target=_setup, daemon=True).start()
     yield
 
@@ -192,9 +252,27 @@ def signkey():
     return {"id": AUTH_ID, "pk": hex(_sign_key().pk)}
 
 
+@app.get("/dkgkey")
+def dkgkey():
+    """Pano hesabı ve gizli pay şifre anahtarının açık kısmı (DkgBoard kurulumunda yazılır)."""
+    if BOARD_MODE != "besu":
+        raise HTTPException(404, "DKG_BOARD=http: Besu panosu kullanılmıyor")
+    return {"id": AUTH_ID, "address": _identity().address, "enc": _identity().enc_pub.hex()}
+
+
 @app.post("/dkg/private")
 def dkg_private(msg: PrivMsg):
-    priv.deliver(msg.session, msg.round, msg.sender, msg.payload)
+    payload = msg.payload
+    if BOARD_MODE == "besu":
+        try:
+            board = _get_board()
+        except Exception as e:  # gönderen yeniden dener
+            raise HTTPException(503, f"Pano hazır değil: {e}")
+        try:
+            payload = _identity().open(board, msg.session, msg.round, msg.sender, AUTH_ID, payload)
+        except ValueError as e:
+            raise HTTPException(403, f"Gizli pay reddedildi: {e}")
+    priv.deliver(msg.session, msg.round, msg.sender, payload)
     return {"ok": True}
 
 
@@ -202,15 +280,21 @@ def dkg_private(msg: PrivMsg):
 def redact_start(q: Req):
     """Bu redaction için k-DKG'ye katıl, K'yı döndür. k_i (hsh, m_new)'e bağlanır."""
     pk = _ready()
+    if q.ledger and BOARD_MODE != "besu":
+        raise HTTPException(409, "Besu kaydı için DKG duyuruları da Besu'da olmalı (DKG_BOARD=http ile çalışıyor)")
     h = int(q.h, 16)
     if not tch.verify(pk, q.m, h, int(q.r, 16), int(q.s, 16)):
         raise HTTPException(400, "Kayıt zincirdeki hash ile uyuşmuyor")
     _check_ledger(q, rules=False)  # kurallar /partial'da: her kurumun kararı ayrı görünsün
+    try:
+        _get_board()
+    except Exception as e:
+        raise HTTPException(503, f"DKG panosu hazır değil: {e}")
     with k_lock:
         if q.session in k_sessions:
             raise HTTPException(409, "Bu k oturumu zaten kullanıldı")
         k_sessions[q.session] = None  # yer ayır
-    res = dkg.DKGParty(AUTH_ID, N, T, f"k:{q.session}", board, priv, timeout=20).run()
+    res = _run_dkg(f"k:{q.session}", http_timeout=20)
     with k_lock:
         k_sessions[q.session] = {"h": h, "m_new": q.m_new, "k": res.x_i, "kpub": res.pub}
     return res.pub.to_dict()

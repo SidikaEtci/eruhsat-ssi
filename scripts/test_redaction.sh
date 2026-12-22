@@ -17,7 +17,7 @@ json() { $PY -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 step() { echo; echo "── $1"; }
 
 # Hazırlık
-for p in 5001 8000 9000 9100 9001 9002 9003 9004 9005; do
+for p in 5001 8000 9100 9001 9002 9003 9004 9005; do
   ss -ltn | grep -q ":$p " || { echo "Port $p kapalı. Önce: bash scripts/start_services.sh"; exit 1; }
 done
 $PY - "$TMP" <<'EOF'

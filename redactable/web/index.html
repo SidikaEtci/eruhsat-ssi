@@ -100,14 +100,14 @@
 <main>
 
 <section id="s1" class="on">
-  <h2>Konsorsiyum: 5 otorite + bulletin board</h2>
+  <h2>Konsorsiyum: 5 otorite + duyuru panosu</h2>
   <p class="lead">Her otorite ayrı bir servis (9001–9005). Açılışta dealer olmadan, GJKR DKG ile ortak anahtarı
     birlikte üretirler. Kartlardaki düğmelerle bir otoriteyi kapatıp açabilirsin; kapatınca 5. sekmede
     sistemin 3/5 ile çalışmaya devam ettiğini gösterebilirsin.</p>
   <div class="grid g5" id="auths"></div>
   <div class="grid g3" style="margin-top:12px">
-    <div class="card"><div class="muted">Bulletin board (port 9000)</div><div id="board" style="margin-top:4px"></div>
-      <div class="muted" style="margin-top:6px">Herkesin aynı mesajı gördüğü yayın kanalı. Sır taşımaz. İleride Besu sözleşmesi olacak.</div></div>
+    <div class="card"><div class="muted">Duyuru panosu (Besu: DkgBoard sözleşmesi)</div><div id="board" style="margin-top:4px"></div>
+      <div class="muted" style="margin-top:6px">Herkesin aynı mesajı gördüğü yayın kanalı. Sır taşımaz. Her otorite kendi Besu hesabıyla yazar.</div></div>
     <div class="card"><div class="muted">Ortak açık anahtar y = g<sup>x</sup></div>
       <div id="pub" class="mono" style="margin-top:4px"></div></div>
   </div>
@@ -244,11 +244,12 @@ async function loadStatus() {
       </div>
       <div class="muted mono" style="margin-top:6px">port ${a.port}</div>
     </div>`).join("");
-  $("board").innerHTML = ST.board_up ? '<span class="pill p-ok">Açık</span>' : '<span class="pill p-bad">Kapalı</span>';
+  $("board").innerHTML = (ST.board.up ? '<span class="pill p-ok">Açık</span>' : '<span class="pill p-bad">Kapalı</span>')
+    + (ST.board.address ? ` <span class="mono muted">${esc(ST.board.address)}</span>` : "") + (ST.board.kind === "http" ? ' <span class="muted">Besu\'suz geliştirme (port 9000)</span>' : "");
   $("pub").innerHTML = ST.pub ? `y = ${esc(ST.pub.y)}<br><span class="muted">QUAL = [${ST.pub.qual.join(", ")}] · n = ${ST.pub.n}, t = ${ST.pub.t}</span>`
                               : '<span class="pill p-warn">Henüz yok</span> <span class="muted">run_authorities.sh ile DKG kurulumunu başlat</span>';
   const up = ST.authorities.filter(a => a.up).length;
-  $("s1msg").innerHTML = !ST.board_up ? `<div class="callout bad">Servisler kapalı. Terminalde: <span class="mono">bash redactable/run_authorities.sh</span></div>`
+  $("s1msg").innerHTML = !ST.board.up ? `<div class="callout bad">Duyuru panosuna ulaşılamıyor. Terminalde: <span class="mono">bash ~/besu-qbft/start.sh</span>, sonra <span class="mono">bash redactable/run_authorities.sh</span></div>`
     : up >= 3 ? `<div class="callout ${up === 5 ? "ok" : "warn"}">${up}/5 otorite açık. ${up === 5 ? "Hepsi hazır." : "En az 3 açık olduğu sürece redaction yapılabilir (kapalı otorite her redaction'da ~20 sn beklenir)."}</div>`
     : `<div class="callout bad">${up}/5 otorite açık. Eşik 3: redaction yapılamaz.</div>`;
   renderAuthChecks(); renderTpAuth();

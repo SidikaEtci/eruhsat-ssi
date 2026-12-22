@@ -2,6 +2,7 @@
 Sözleşmelerin derlenmiş ABI'leri besu/<Ad>.json'dan okunur (besu/build.py)."""
 import json
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import requests
@@ -71,18 +72,22 @@ class Rpc:
             time.sleep(0.4)
         raise RpcError(f"İşlem {timeout} sn içinde bloğa girmedi: {tx_hash}")
 
-    def send_tx(self, account, to, data: bytes, chain_id: int, gas: int | None = None) -> dict:
+    def send_tx(self, account, to, data: bytes, chain_id: int, gas: int | None = None,
+                lock=None) -> dict:
+        """lock: aynı hesaptan eşzamanlı gönderimlerde nonce çakışmasın (makbuz beklenirken bırakılır)."""
         call = {"from": account.address, "data": "0x" + data.hex()}
         if to:
             call["to"] = to
         if gas is None:  # revert'ü göndermeden önce yakalar
             gas = int(int(self("eth_estimateGas", call), 16) * 1.25) + 50_000
-        tx = {"nonce": int(self("eth_getTransactionCount", account.address, "pending"), 16),
-              "gasPrice": 0, "gas": gas, "value": 0, "data": data, "chainId": chain_id}
-        if to:
-            tx["to"] = to
-        signed = account.sign_transaction(tx)
-        rc = self.wait_receipt(self("eth_sendRawTransaction", "0x" + signed.raw_transaction.hex()))
+        with lock or nullcontext():
+            tx = {"nonce": int(self("eth_getTransactionCount", account.address, "pending"), 16),
+                  "gasPrice": 0, "gas": gas, "value": 0, "data": data, "chainId": chain_id}
+            if to:
+                tx["to"] = to
+            signed = account.sign_transaction(tx)
+            tx_hash = self("eth_sendRawTransaction", "0x" + signed.raw_transaction.hex())
+        rc = self.wait_receipt(tx_hash)
         if rc.get("status") != "0x1":
             raise Reverted(f"İşlem başarısız: {rc['transactionHash']}")
         return rc
@@ -105,8 +110,8 @@ class Contract:
         out = decode([_abi_type(o) for o in self.fns[name]["outputs"]], bytes.fromhex(raw[2:]))
         return out[0] if len(out) == 1 else out
 
-    def transact(self, account, chain_id, name, *args, gas=None) -> dict:
-        return self.rpc.send_tx(account, self.address, self._calldata(name, args), chain_id, gas)
+    def transact(self, account, chain_id, name, *args, gas=None, lock=None) -> dict:
+        return self.rpc.send_tx(account, self.address, self._calldata(name, args), chain_id, gas, lock)
 
     def logs(self, event: str, *indexed_topics, from_block="0x0"):
         """Olay kayıtları (yalnızca indeksli uint256 filtre destekli)."""

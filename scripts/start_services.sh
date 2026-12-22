@@ -1,7 +1,8 @@
 #!/bin/bash
-# IPFS daemon, ilan panosu (9000), 5 yetkili servisi (9001-9005), öznitelik otoritesi (9100)
+# IPFS daemon, 5 yetkili servisi (9001-9005), öznitelik otoritesi (9100)
 # ve API'yi (8000) arka planda başlatır.
 # Redakte defteri: TpchLedger kuruluysa Besu üzerinde TPCH (~/besu-qbft/start.sh ile ağ ayakta olmalı), değilse dosya.
+# DKG duyuruları da Besu'dadır (DkgBoard; yoksa burada kurulur). Dosya defterinde HTTP pano (9000) kullanılır.
 # Kullanım: bash scripts/start_services.sh        Durdurma: bash scripts/start_services.sh stop
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -38,7 +39,11 @@ if [ -f redactable/data/besu/tpch_deployment.json ] && [ "${REDACTABLE_BACKEND:-
     --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' "$RPC" | grep -q result \
     || { echo "HATA: Besu düğümüne ulaşılamadı ($RPC). Önce: bash ~/besu-qbft/start.sh"; exit 1; }
   echo "Redakte defteri: TPCH, Besu ($RPC)"
+  export DKG_BOARD=besu
+  PORTS="5001 9001 9002 9003 9004 9005 9100 8000"
 else
+  export DKG_BOARD=http
+  PORTS="5001 9000 9001 9002 9003 9004 9005 9100 8000"
   echo "Redakte defteri: dosya (redactable/data/chain.json)"
 fi
 
@@ -47,7 +52,7 @@ if up 5001; then echo "IPFS zaten çalışıyor"; else
   echo "IPFS başlatıldı"
 fi
 
-if ! up 9000; then  # k-DKG mesajları için yayın kanalı
+if [ "$DKG_BOARD" = http ] && ! up 9000; then  # Besu'suz geliştirme: bellek içi yayın kanalı
   (cd redactable && exec nohup "$PY/uvicorn" board:app --port 9000 \
      --log-level warning > "$LOGS/board.log" 2>&1 < /dev/null) &
 fi
@@ -57,11 +62,14 @@ for i in 1 2 3 4 5; do
   (cd redactable && AUTH_ID=$i exec nohup "$PY/uvicorn" authority:app --port $((9000 + i)) \
      --log-level warning > "$LOGS/authority_$i.log" 2>&1 < /dev/null) &
 done
+if [ "$DKG_BOARD" = besu ]; then  # kurumlar açılınca hesaplarını sorar; pano kuruluysa dokunmaz
+  (cd redactable && "$PY/python" besu_dkg.py deploy) || { echo "HATA: DKG panosu kurulamadı (logs/authority_*.log)"; exit 1; }
+fi
 if ! up 9100; then  # TPCH: kullanıcı kaydı, öznitelik anahtarları, zincirdeki kullanıcı dizini
   (cd redactable && exec nohup "$PY/uvicorn" attr_authority:app --port 9100 \
      --log-level warning > "$LOGS/attr_authority.log" 2>&1 < /dev/null) &
 fi
-echo "İlan panosu 9000, yetkili servisleri 9001-9005, öznitelik otoritesi 9100"
+echo "Yetkili servisleri 9001-9005, öznitelik otoritesi 9100"
 
 # API IPFS'e bağlanana kadar bekle
 for _ in $(seq 1 20); do up 5001 && break; sleep 1; done
@@ -72,8 +80,8 @@ else
   echo "API başlatıldı (log: logs/api.log)"
 fi
 
-all_up() { for p in 5001 9000 9001 9002 9003 9004 9005 9100 8000; do up $p || return 1; done; }
+all_up() { for p in $PORTS; do up $p || return 1; done; }
 for _ in $(seq 1 30); do all_up && break; sleep 1; done
-for p in 5001 9000 9001 9002 9003 9004 9005 9100 8000; do
+for p in $PORTS; do
   up $p && echo "  ✅ port $p" || echo "  ❌ port $p (logs/ klasörüne bakın)"
 done

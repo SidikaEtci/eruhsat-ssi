@@ -7,7 +7,7 @@ NAMES = {
     5: "Tarım ve Orman Bakanlığı (gıda işletmeleri)",
 }
 N, T = 5, 2          # t=2 → herhangi 3 otorite yeter
-BOARD_PORT = 9000    # bulletin board (yayın kanalı)
+BOARD_PORT = 9000    # board.py: yalnızca Besu'suz geliştirme (DKG_BOARD=http)
 
 
 def port(i: int) -> int:

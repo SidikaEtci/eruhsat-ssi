@@ -17,7 +17,7 @@ R_COMMIT, R_COMPLAIN, R_ANSWER, R_FELDMAN, R_FCOMPLAIN, R_RECON = range(1, 7)
 
 # ---------------- İletişim arayüzleri ----------------
 class BroadcastChannel(ABC):
-    """Herkesin aynısını gördüğü yayın kanalı (bulletin board; ileride Besu sözleşmesi)."""
+    """Herkesin aynısını gördüğü yayın kanalı (servislerde Besu: besu_dkg.BesuBoard)."""
 
     @abstractmethod
     def post(self, session: str, rnd: int, sender: int, payload: dict): ...

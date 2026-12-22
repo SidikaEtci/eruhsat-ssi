@@ -1,4 +1,4 @@
-"""Sözleşmeyi derler → TpchLedger.json (abi + bytecode).
+"""Sözleşmeleri derler → TpchLedger.json, DkgBoard.json (abi + bytecode).
 Çalışma zamanında solc gerekmez; derlenmiş çıktı depoda tutulur.
 Kullanım: python besu/build.py   (solc: $SOLC, PATH ya da Hardhat önbelleği)"""
 import glob
@@ -10,8 +10,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
-CONTRACTS = ("TpchLedger",)
-SOURCES = ("DLChameleon.sol", "TpchLedger.sol")
+CONTRACTS = ("TpchLedger", "DkgBoard")
+SOURCES = ("DLChameleon.sol", "TpchLedger.sol", "DkgBoard.sol")
+RUNTIME = {"DkgBoard"}  # kurumlar zincirdeki kodu bununla karşılaştırır (besu_dkg.load_board)
 VERSION = "0.8.24"
 
 
@@ -35,7 +36,7 @@ def main():
             "evmVersion": "berlin",
             "optimizer": {"enabled": True, "runs": 200},
             "viaIR": True,
-            "outputSelection": {"*": {c: ["abi", "evm.bytecode.object"] for c in CONTRACTS}},
+            "outputSelection": {"*": {c: ["abi", "evm.bytecode.object", "evm.deployedBytecode.object"] for c in CONTRACTS}},
         },
     }
     res = json.loads(subprocess.run([solc, "--standard-json"], input=json.dumps(std),
@@ -47,9 +48,11 @@ def main():
         sys.exit(1)
     for name in CONTRACTS:
         c = res["contracts"][f"{name}.sol"][name]
-        (HERE / f"{name}.json").write_text(json.dumps(
-            {"compiler": f"solc {VERSION}", "evmVersion": "berlin",
-             "abi": c["abi"], "bytecode": "0x" + c["evm"]["bytecode"]["object"]}, indent=1))
+        out = {"compiler": f"solc {VERSION}", "evmVersion": "berlin",
+               "abi": c["abi"], "bytecode": "0x" + c["evm"]["bytecode"]["object"]}
+        if name in RUNTIME:
+            out["runtime"] = "0x" + c["evm"]["deployedBytecode"]["object"]
+        (HERE / f"{name}.json").write_text(json.dumps(out, indent=1))
         print(f"{name}.json: {len(c['evm']['bytecode']['object']) // 2} bayt bytecode")
 
 

@@ -1,5 +1,5 @@
 """TPCH demosu: redaction için hem 3/5 otorite onayı hem politikaya uyan kullanıcı gerekir.
-Önce:      bash redactable/run_tpch.sh   (bulletin board + 5 otorite + attribute authority)
+Önce:      bash redactable/run_tpch.sh   (5 otorite + attribute authority)
 Calistir:  python redactable/demo_tpch.py"""
 import copy
 

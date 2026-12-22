@@ -22,7 +22,7 @@ c.add_block({"license_id": "2026-KON-002", "business": "Meram Kebap", "address":
 c.add_block({"license_id": "2026-KON-003", "business": "Karatay Pide", "address": "Karatay, Konya"})
 print("1) Zincir:", c.verify_chain()[1])
 if kapali:
-    print(f"   Otorite {kapali} kapalı: her redaction'da k-DKG onu ~20 sn bekler, sonra onsuz devam eder.")
+    print(f"   Otorite {kapali} kapalı: her redaction'da k-DKG onu ~20 sn (10 blok) bekler, sonra onsuz devam eder.")
 
 b = c.blocks[0]
 h_before, r_before, s_before = b["hash"], b["r"], b["s"]

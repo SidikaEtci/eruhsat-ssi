@@ -1,8 +1,9 @@
-"""Web demosu. Önce otoriteler: bash redactable/run_authorities.sh
+"""Web demosu. Önce Besu ağı ve otoriteler: bash ~/besu-qbft/start.sh; bash redactable/run_authorities.sh
 Sonra:  python redactable/demo_web.py   → tarayıcıda http://localhost:8080
 Ruhsat zincirine dokunmaz: data/demo_chain.json kullanır."""
 import copy
 import importlib
+import json
 import os
 import stat
 import subprocess
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import besu_rpc  # noqa: E402
 import demo_dkg  # noqa: E402
 from consortium import NAMES, N, T, BOARD_PORT, port  # noqa: E402
 
@@ -55,6 +57,21 @@ def index():
     return FileResponse(HERE / "web" / "index.html")
 
 
+def _board() -> dict:
+    """DKG yayın kanalı: Besu'daki DkgBoard ya da (DKG_BOARD=http) board.py."""
+    if os.environ.get("DKG_BOARD") == "http":
+        return {"kind": "http", "up": _get(f"http://127.0.0.1:{BOARD_PORT}/get?session=ping&round=0") is not None}
+    import besu_dkg
+    if not besu_dkg.DEPLOY_FILE.exists():
+        return {"kind": "besu", "up": False}
+    address = json.loads(besu_dkg.DEPLOY_FILE.read_text())["address"]
+    try:
+        code = besu_rpc.Rpc(besu_dkg.RPC_URL, timeout=1.5)("eth_getCode", address, "latest")
+        return {"kind": "besu", "up": code != "0x", "address": address}
+    except (requests.RequestException, RuntimeError):
+        return {"kind": "besu", "up": False, "address": address}
+
+
 @app.get("/api/status")
 def status():
     auths = []
@@ -62,13 +79,12 @@ def status():
         h = _get(f"http://127.0.0.1:{port(i)}/health")
         auths.append({"id": i, "name": NAMES[i], "port": port(i), "up": h is not None,
                       "ready": bool(h and h.get("ready")), "error": h and h.get("error")})
-    board_up = _get(f"http://127.0.0.1:{BOARD_PORT}/get?session=ping&round=0") is not None
+    board = _board()
     pub = None
     if PUB_FILE.exists():
-        import json
         d = json.loads(PUB_FILE.read_text())
         pub = {"y": short(d["y"]), "qual": d["qual"], "n": d["n"], "t": d["t"], "keys": list(d)}
-    return {"authorities": auths, "board_up": board_up, "pub": pub, "n": N, "t": T}
+    return {"authorities": auths, "board": board, "pub": pub, "n": N, "t": T}
 
 
 @app.get("/api/keys")

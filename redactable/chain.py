@@ -46,7 +46,7 @@ def _start_k_dkg(req):
     """Tüm otoritelerde aynı anda k-DKG başlatır; çoğunluğun döndürdüğü K'yı alır."""
     def call(i):
         try:
-            resp = requests.post(f"http://127.0.0.1:{port(i)}/redact/start", json=req, timeout=90)
+            resp = requests.post(f"http://127.0.0.1:{port(i)}/redact/start", json=req, timeout=180)
             return json.dumps(resp.json(), sort_keys=True) if resp.status_code == 200 else None
         except requests.RequestException:
             return None

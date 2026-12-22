@@ -22,8 +22,10 @@ PORTS = [int(p) for p in os.environ.get("BESU_PORTS", "8545,8546,8547,8548,8549"
 # Sözleşmeler: (görünen ad, ABI dosyası, kurulum dosyası, gerekçe dosyası)
 CONTRACTS = [
     ("TPCH defteri", "TpchLedger", "tpch_deployment.json", "tpch_reasons.json"),
+    ("DKG panosu", "DkgBoard", "dkg_board.json", "-"),
 ]
-FN_LABELS = {"append": "Kayıt ekleme", "redact": "Düzeltme (redaction)", "registerUser": "Kullanıcı kaydı"}
+FN_LABELS = {"append": "Kayıt ekleme", "redact": "Düzeltme (redaction)", "registerUser": "Kullanıcı kaydı",
+             "post": "Ortak anahtar duyurusu (DKG)"}
 
 _session = requests.Session()
 
@@ -223,6 +225,8 @@ def events(limit: int = 30) -> dict:
         return {"events": [], "error": "Hiçbir Besu düğümüne ulaşılamadı"}
     out = []
     for c in _contracts():
+        if c["abi_name"] == "DkgBoard":  # her redaction'da 25 duyuru: blok listesinde görünür, akışı boğmasın
+            continue
         logs = _rpc(port, "eth_getLogs", {"address": c["address"], "fromBlock": hex(c["deploy_block"]),
                                           "toBlock": "latest"}, timeout=5)
         out += [e for e in (_decode_event(c, lg) for lg in logs) if e]

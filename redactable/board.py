@@ -1,4 +1,6 @@
-"""Bulletin board (yayın kanalı), bellek içi. Calistir: uvicorn board:app --port 9000"""
+"""Bellek içi yayın kanalı, yalnızca Besu'suz geliştirme için (DKG_BOARD=http).
+Normalde kurumlar Besu'daki DkgBoard sözleşmesini kullanır (besu_dkg.py).
+Calistir: uvicorn board:app --port 9000"""
 import threading
 
 from fastapi import FastAPI

@@ -3,6 +3,7 @@
 | Sözleşme | Python arka ucu | Redaction koşulu |
 |---|---|---|
 | `TpchLedger.sol` (TPCH) | `besu_tpch.py` | 3/5 kurum (h1), politikayı sağlayan kullanıcı (h2), kullanıcı imzası (σ_uid), yeni belgeyi düzenleyen kurumun kaynak imzası ve en az 3 kurumun onay imzası |
+| `DkgBoard.sol` (DKG yayın kanalı) | `besu_dkg.py` | yok: kurumların anahtar üretirken yaptığı duyurular burada durur |
 
 Sözleşme `DLChameleon.sol` kütüphanesini kullanır (2048 bit CH doğrulaması ve Schnorr). Ortak
 yardımcılar (`DATA`, `RPC_URL`, ihraççı hesabı) `besu_common.py` dosyasındadır.
@@ -63,6 +64,29 @@ ns(x) = <UTF-8 bayt uzunluğu>:<x>,
 - Gerekçe metni kişisel veri içerebileceği için zincire yalnızca SHA-256 özeti yazılır. Metnin kendisi
   zincir dışında `data/besu/tpch_reasons.json` dosyasında ve kurumların kayıtlarında durur.
 
+## DKG panosu (`DkgBoard.sol`)
+
+Kurumlar ortak anahtarı `x`'i (kurulumda bir kez) ve tek kullanımlık `k`'yı (her redaction'da) GJKR DKG ile
+üretir. Protokolün yayın kanalı bu sözleşmedir; eski HTTP panosu (`board.py`, 9000) yalnızca Besu'suz
+geliştirme için `DKG_BOARD=http` ile açılır ve Besu kayıtlarında kabul edilmez.
+
+- **Kim yazdı:** gönderen `msg.sender`'dan bulunur. Kurum hesapları `data/shares/besu_<i>.json` dosyasındadır.
+- **Tek duyuru:** bir kurum bir turda bir kez yazar (`already posted`).
+- **Aynı liste:** tur, beklenen herkes yazınca ya da ilk duyurudan 10 blok sonra kapanır. Geç duyuru reddedilir
+  (`round closed`), böylece eleme (QUAL) kararını bütün kurumlar aynı veriyle verir.
+- **Sıra:** önceki tur kapanmadan yenisi açılmaz. 1. tura katılmayan sonraki turlara yazamaz.
+- **Kod kontrolü:** kurumlar açılışta zincirdeki kodu derlenmiş kodla karşılaştırır ve kendi hesaplarının yazılı
+  olduğunu doğrular.
+- **Gizli paylar zincire yazılmaz**, şifreli olarak da. Zincirdeki veri silinemediği için ileride sızan bir anahtar eski
+  payları açardı. Paylar kurumdan kuruma gider (`POST /dkg/private`): gönderenin Besu hesabıyla imzalı, alıcının X25519
+  anahtarıyla şifreli (AES-256-GCM); zarf ağa, panoya, oturuma, tura ve gönderen–alıcı çiftine bağlıdır. Tek istisna
+  protokolün kendisidir: şikâyet edilen pay doğrulama için açıklanır.
+
+DKG başına ~1,24 M gas ve 25 işlem. Beş kurum açıkken ~10 sn, bir kurum kapalıyken ~32 sn sürer (2 sn blok).
+Kurumların katıldığı oturumlar ve şikâyetler zincirde kalıcıdır; kişisel veri içermez.
+
+`python besu_dkg.py deploy` panoyu kurar; kurulu pano bu kurumlara aitse dokunmaz. `x` ve `TpchLedger` etkilenmez.
+
 ## 2048 bit aritmetik
 
 EVM'de 2048 bit çarpma işlemi olmadığı için `a·b mod p = ((a+b)² − (a−b)²)/4` özdeşliği kullanılır.
@@ -115,8 +139,9 @@ Maliyetin çoğu `g^s mod p` işleminden gelir (2047 bit üs).
 ```bash
 bash ~/besu-qbft/start.sh                         # 5 düğüm (RPC 8545-8549)
 cd redactable && ../.venv/bin/python besu/build.py # yalnızca .sol değişirse (solc 0.8.24)
+./run_authorities.sh                              # ilk kurulum: DkgBoard'u kurar, x için DKG çalıştırır
 ../.venv/bin/python besu_tpch.py deploy           # DKG'den sonra bir kez (data/besu/tpch_deployment.json, AA hesabı aa.key)
-cd .. && bash scripts/start_services.sh           # IPFS, pano, 5 kurum, AA (9100), API
+cd .. && bash scripts/start_services.sh           # IPFS, 5 kurum, DkgBoard (yoksa), AA (9100), API
 bash scripts/test_redaction.sh                    # E-Ruhsat uçtan uca (25 kontrol)
 cd redactable && ../.venv/bin/python demo_tpch_besu.py   # TPCH senaryoları
 ```
