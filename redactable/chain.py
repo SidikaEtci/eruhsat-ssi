@@ -61,7 +61,7 @@ def threshold_collision(h, r, s, m_old, m_new, reason, authority_ids, strict=Fal
     """(h, r, s) açılımlı m_old için m_new'e çakışma: taze k-DKG + yetkililerden kısmi paylar.
     Defterden bağımsız (dosya ya da Besu). ledger verilirse yetkililer kaydı kendi
     Besu düğümlerinden okur ve kurallarını uygular; extra bu kurallar için gereken alanlardır
-    (reason_type, uid, uid_sig, source, new_cid, new_doc_hash).
+    (reason_type, uid, uid_sig, source, new_cid, new_doc_hash, owner_request).
     Döner: (r', s', onaylayanlar, kararlar, onay imzaları). strict=False'ta eşik yoksa RedactionDenied.
     Onay imzaları yalnızca Besu defterinde gelir: [{"id", "R", "s"}]."""
     hsh = int(h, 16)

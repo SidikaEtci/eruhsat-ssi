@@ -87,6 +87,7 @@ def remove_license(address: str, license_id: str) -> None:
         wallet["credentials"] = [c for c in wallet.get("credentials", []) if license_id_of(c) != license_id]
         wallet["pending_offers"] = [o for o in wallet.get("pending_offers", []) if o["license_id"] != license_id]
         wallet.get("owner_rights", {}).pop(license_id, None)
+        wallet.get("correction_requests", {}).pop(license_id, None)
         save_wallet(address, wallet)
 
 
@@ -95,3 +96,27 @@ def set_owner_right(address: str, license_id: str, state: str) -> None:
         wallet = ensure_wallet(address)
         wallet.setdefault("owner_rights", {})[license_id] = state
         save_wallet(address, wallet)
+
+
+# ── Sahibin düzeltme talepleri (her ruhsat için sonuncusu) ───────────────────
+def set_request(address: str, request: dict) -> None:
+    with LOCK:
+        wallet = ensure_wallet(address)
+        wallet.setdefault("correction_requests", {})[request["license_id"]] = request
+        save_wallet(address, wallet)
+
+
+def close_request(address: str, license_id: str, status: str) -> None:
+    """Ruhsat düzeltilince bekleyen talep de sonuçlanır."""
+    with LOCK:
+        request = (get_wallet(address) or {}).get("correction_requests", {}).get(license_id)
+        if request and request["status"] == "pending":
+            set_request(address, {**request, "status": status})
+
+
+def all_requests() -> list[tuple[str, dict]]:
+    """[(cüzdan adresi, talep)]"""
+    with LOCK:
+        wallets = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(WALLETS_DIR.glob("0x*.json"))]
+    return [(w["holder_id"], r) for w in wallets if "holder_id" in w
+            for r in w.get("correction_requests", {}).values()]

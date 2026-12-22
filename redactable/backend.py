@@ -7,11 +7,12 @@ TPCH'de her yazma bir kullanıcının cüzdanıyla imzalanır:
 import os
 
 try:
-    from . import abe
+    from . import abe, sahip
     from .attr_authority import DEFAULT_POLICY, ROSTER, TPCH_DEPLOY_FILE
     from .chain import RedactableChain
 except ImportError:
     import abe
+    import sahip
     from attr_authority import DEFAULT_POLICY, ROSTER, TPCH_DEPLOY_FILE
     from chain import RedactableChain
 
@@ -46,7 +47,7 @@ def is_tpch(chain) -> bool:
 
 def wallet(uid: str):
     """Kullanıcının cüzdanı (AA'ya kayıt + öznitelik anahtarı; varsa dosyadan)."""
-    if uid not in ROSTER:
+    if uid not in ROSTER and not sahip.is_owner(uid):  # sahip: uid = cüzdan adresi (grant_owner)
         raise KeyError(f"Bilinmeyen TPCH kullanıcısı: {uid}")
     try:
         from .chain_tpch import Wallet

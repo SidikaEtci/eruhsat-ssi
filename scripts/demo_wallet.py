@@ -53,6 +53,11 @@ class MetaMask:
         return call("POST", "/api/wallet/present", headers=self.headers,
                     data={"nonce": q["nonce"], "signature": self.sign(q["message"])})["code"]
 
+    def ask_correction(self, **fields):
+        q = call("POST", "/api/wallet/correction/request", data={"license_id": LID, **fields}, headers=self.headers)
+        call("POST", "/api/wallet/correction", headers=self.headers,
+             data={"nonce": q["nonce"], "signature": self.sign(q["message"])})
+
 
 def zabita(code):
     r = call("POST", "/api/wallet/verify", data={"code": code})
@@ -83,10 +88,15 @@ code = ali.code()
 check(zabita(code)["valid"], "geçerli")
 check(not zabita(code)["valid"], "aynı kod ikinci kez kullanılamadı")
 
-print("5) Adres yanlışmış: 3/5 kurum onayıyla düzeltilir")
+print("5) Adres yanlışmış: Ali cüzdanından düzeltme ister, belediye doğru belgeyi imzalar, 3/5 kurum onaylar")
 old_code = ali.code()
-r = call("POST", "/api/redact", files={"pdf_file": ("r.pdf", f"%PDF-1.4 {LID} dogru adres".encode())}, data={
-    "license_id": LID, "reason": "Adres yanlis yazilmis", "address": "Doğru Mah. 5", "token": admin})
+ali.ask_correction(address="Doğru Mah. 5", note="Kapı numarası yanlış")
+pending = call("GET", "/api/corrections", headers={"Authorization": f"Bearer {admin}"})["requests"]
+request_id = next(q["request_id"] for q in pending if q["license_id"] == LID)
+r = call("POST", f"/api/corrections/{request_id}/approve", data={"token": admin},
+         files={"pdf_file": ("r.pdf", f"%PDF-1.4 {LID} dogru adres".encode())})
+if right == "granted":
+    check(r["modifier"] == ali.key.address.lower(), "zincirde düzelten kişi: Ali")
 check(r["chain_valid"] and r["wallet"] == "sent", f"zincir geçerli, onaylayan kurumlar {r['approved_by']}")
 check(zabita(old_code)["reason"] == "superseded", "eski kopya geçersiz")
 ali.accept()

@@ -12,6 +12,7 @@ import config
 from contracts.license_contract import LicenseContract
 from redactable import backend
 from services.wallet import WalletService, normalize_address
+from utils import wallet_storage as storage
 from utils.blockchain_logger import BlockchainLogger
 from utils.crypto import CryptoManager
 from utils.ipfs_manager import IPFSManager
@@ -129,6 +130,7 @@ class LicenseIssuer:
         uid: str | None = None,
         reason_type: str = "YANLIS_KAYIT",
         corrections: dict | None = None,
+        owner_request: dict | None = None,
     ) -> dict:
         """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
         eski CID'i siler. Blok hash'i değişmez.
@@ -137,12 +139,19 @@ class LicenseIssuer:
         türüne uygun kurum imzalar (YANLIS_KAYIT: belediye, UNUTULMA: KVK). Prototipte bu servis
         belgeyi yükleyen kurumun yerine geçer ve imzayı redactable/kaynak.py atar.
         corrections: ruhsatta düzeltilen alanlar (CORRECTABLE_FIELDS). Yanlış kayıtta sahibin cüzdanına
-        yeniden imzalanmış ruhsat gider; unutulma hakkında cüzdandaki kopya ve kişisel alanlar silinir."""
+        yeniden imzalanmış ruhsat gider; unutulma hakkında cüzdandaki kopya ve kişisel alanlar silinir.
+        owner_request: uid ruhsat sahibinin cüzdanıysa MetaMask ile imzaladığı talep (redactable/sahip.py);
+        kurumlar bu imza olmadan sahip adına redaction'ı onaylamaz."""
         with self.lock:
             return self._redact_document(license_id, new_pdf_path, reason, authority_ids, uid, reason_type,
-                                         corrections or {})
+                                         corrections or {}, owner_request)
 
-    def _redact_document(self, license_id, new_pdf_path, reason, authority_ids, uid, reason_type, corrections):
+    def check_corrections(self, info: dict, corrections: dict):
+        """Düzeltilmiş haliyle ruhsat, ihraç kurallarına hâlâ uyuyor mu?"""
+        self._check_rules(LicenseContract(), {**info, **corrections}, check_duplicate=False)
+
+    def _redact_document(self, license_id, new_pdf_path, reason, authority_ids, uid, reason_type, corrections,
+                         owner_request):
         info = self.get_license(license_id)
         if not info:
             raise KeyError(f"Ruhsat bulunamadı: {license_id}")
@@ -156,7 +165,7 @@ class LicenseIssuer:
             raise ValueError("Unutulma hakkında alan düzeltilmez, kişisel alanlar silinir")
         contract = LicenseContract()
         if corrections:
-            self._check_rules(contract, {**info, **corrections}, check_duplicate=False)
+            self.check_corrections(info, corrections)
         used = info.get("document_hashes") or [info.get("document_hash")]
         if CryptoManager.calculate_hash(new_pdf_path) in used:
             # Aynı belge özetine dönülürse cüzdandaki eski kopya yeniden geçerli görünürdü
@@ -173,7 +182,7 @@ class LicenseIssuer:
                 source = chain.sign_source(license_id, new_cid, new_doc_hash, reason_type)
                 out = chain.redact_license_record(
                     license_id, new_cid, new_doc_hash, reason, backend.wallet(uid), authority_ids,
-                    reason_type=reason_type, source=source,
+                    reason_type=reason_type, source=source, owner_request=owner_request,
                 )
             else:
                 out = chain.redact_license_record(
@@ -209,6 +218,7 @@ class LicenseIssuer:
         self._log("FORGET_LICENSE" if forget else "REDACT_LICENSE", license_id, info.get("verifiable_credential"))
         if holder and not forget:
             self.wallets.offer_credential(holder, info["verifiable_credential"], update=True)
+            storage.close_request(holder, license_id, "done" if owner_request else "superseded")
             out["wallet"] = "sent"
 
         # Eski belgeyi IPFS'ten kaldır (başka kayıt kullanmıyorsa)

@@ -30,7 +30,7 @@ class FakeLedger:
     backend = "besu-tpch"
 
     def __init__(self):
-        self.recs, self.down = [], False
+        self.recs, self.down, self.calls = [], False, []
 
     def find(self, license_id):
         if self.down:
@@ -52,6 +52,7 @@ class FakeLedger:
     def redact_license_record(self, license_id, cid, doc, reason, w, authority_ids, **kw):
         rec = self.recs[self.find(license_id)]
         old = rec["ipfs_cid"]
+        self.calls.append({"uid": w, "reason": reason, **kw})
         rec.update(ipfs_cid=cid, document_hash=doc)
         return {"old_cid": old, "new_cid": cid}
 
@@ -81,11 +82,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, "grant_owner", lambda lid, uid: granted.append((lid, uid)) or True)
 
     import api
+    from services.corrections import CorrectionService
     from services.wallet import WalletService
     from fastapi.testclient import TestClient
     wallets = WalletService()
     monkeypatch.setattr(api, "wallet_service", wallets)
     monkeypatch.setattr(api, "issuer", services.issuer.LicenseIssuer(wallets))
+    monkeypatch.setattr(api, "corrections_service", CorrectionService(api.issuer, wallets))
     monkeypatch.setattr(api, "auth_manager", utils.auth.AuthManager())
     client = TestClient(api.app)
     token = lambda u, p: client.post("/api/login", data={"username": u, "password": p}).json()["token"]  # noqa: E731
