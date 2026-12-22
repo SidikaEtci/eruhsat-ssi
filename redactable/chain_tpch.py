@@ -48,14 +48,19 @@ class Wallet:
         self.user, self.abe_key, self.attrs = user, abe_key, attrs
 
     @staticmethod
-    def enroll(uid: str):
-        """USetup → AA'ya kayıt → UKeyGen. Cüzdan varsa yükler."""
+    def enroll(uid: str, refresh: bool = False):
+        """USetup → AA'ya kayıt → UKeyGen. Cüzdan varsa yükler.
+        refresh=True: aynı Schnorr anahtarıyla ABE anahtarını yeniden ister (örn. SAHIP_ özniteliği eklendi)."""
         f = WALLET / f"{uid}.json"
         if f.exists():
             d = json.loads(f.read_text())
-            return Wallet(tpch.UserKey.from_dict(d["user"]), abe.key_from_dict(d["abe"]), d["abe"]["attrs"])
-        u, sig = tpch.user_setup(uid)
-        attrs = _aa("/register", {"uid": uid, "pk": hex(u.pk), "sig": sig})["attrs"]
+            u = tpch.UserKey.from_dict(d["user"])
+            if not refresh:
+                return Wallet(u, abe.key_from_dict(d["abe"]), d["abe"]["attrs"])
+            attrs = _aa("/register", {"uid": uid, "pk": hex(u.pk), "sig": tpch.sign(u, tpch.register_msg(uid, u.pk))})["attrs"]
+        else:
+            u, sig = tpch.user_setup(uid)
+            attrs = _aa("/register", {"uid": uid, "pk": hex(u.pk), "sig": sig})["attrs"]
         key = _aa("/keygen", {"uid": uid, "sig": tpch.sign(u, keygen_msg(uid))})
         WALLET.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"user": u.to_dict(), "abe": key}))

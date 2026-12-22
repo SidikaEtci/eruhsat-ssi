@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 import dkg
+import kanit
 import net
 import tch
 from consortium import NAMES, N, T, BOARD_PORT, port
@@ -16,6 +17,7 @@ AUTH_ID = int(os.environ["AUTH_ID"])
 SESSION = os.environ.get("DKG_SESSION", "setup")
 DATA = Path(__file__).parent / "data"
 SHARE_FILE = DATA / "shares" / f"share_{AUTH_ID}.json"
+SIGN_FILE = DATA / "shares" / f"sign_{AUTH_ID}.json"  # onay imzası anahtarı (DKG payından ayrı)
 PUB_FILE = DATA / "pub.json"
 LOG = DATA / f"authority_{AUTH_ID}.log"
 # Besu defterinde her kurum kaydı kendi düğümünden okur (kurum i ↔ düğüm i, RPC 8544+i)
@@ -23,7 +25,7 @@ BESU_RPC = os.environ.get("AUTHORITY_BESU_RPC") or f"http://127.0.0.1:{8544 + AU
 
 board = net.HttpBroadcast(f"http://127.0.0.1:{BOARD_PORT}")
 priv = net.HttpPrivate(AUTH_ID, port)
-state = {"pk": None, "x": None, "error": None}
+state = {"pk": None, "x": None, "error": None, "sign": None}
 k_sessions, k_lock = {}, threading.Lock()  # tek kullanımlık k payları
 
 
@@ -35,8 +37,20 @@ def _write_private(path: Path, obj):
     tmp.replace(path)
 
 
+def _sign_key() -> kanit.SignKey:
+    """Onay imzası anahtarı: açık anahtar TpchLedger kurulurken authKey[i] olarak yazılır."""
+    if state["sign"] is None:
+        if SIGN_FILE.exists():
+            state["sign"] = kanit.SignKey.from_dict(json.loads(SIGN_FILE.read_text()))
+        else:
+            state["sign"] = kanit.SignKey.new()
+            _write_private(SIGN_FILE, state["sign"].to_dict())
+    return state["sign"]
+
+
 def _setup():
     """Pay varsa yükle; yoksa x için DKG çalıştır."""
+    _sign_key()
     try:
         if SHARE_FILE.exists() and PUB_FILE.exists():
             state["x"] = int(json.loads(SHARE_FILE.read_text())["x"], 16)
@@ -85,21 +99,72 @@ class Req(BaseModel):
     s: str        # mevcut s (hex)
     reason: str = ""  # düzeltme gerekçesi
     ledger: dict | None = None  # Besu defteri: {"address", "idx"} (dosya defterinde yok)
+    # Besu defterinde zorunlu: kim, neden, hangi belgeyle
+    reason_type: str = ""        # YANLIS_KAYIT | UNUTULMA
+    uid: str = ""                # talep eden kullanıcı
+    uid_sig: dict | None = None  # {"R", "s"}: kanit.request_digest üzerinde σ_uid
+    source: dict | None = None   # {"org", "doc_type", "R", "s"}: kaynak kurum imzası
+    new_cid: str = ""
+    new_doc_hash: str = ""
 
 
-def _check_ledger(q: Req):
-    """Koordinatöre güvenme: eski mesaj ve h, kurumun kendi Besu düğümündeki kayıtla aynı mı?"""
+def _deny(msg: str):
+    raise HTTPException(403, f"Onay vermedi: {msg}")
+
+
+def _check_ledger(q: Req, rules: bool = True) -> bytes | None:
+    """Koordinatöre güvenme: isteği kurumun kendi Besu düğümündeki kayıtla karşılaştır.
+    Kurallar: aynı kayıt, en güncel kayıt, gerekçe türü ↔ kaynak kurum, kaynak imzası,
+    yeni mesaj isteğe uygun, talep edenin imzası. Döner: redaction bağlamı (ctx)."""
     if not q.ledger:
-        return
+        return None
     try:
         import besu_rpc
         c = besu_rpc.Contract(besu_rpc.Rpc(BESU_RPC, timeout=5), q.ledger["address"])
         idx = int(q.ledger["idx"])
         on_m, on_h = c.call("messageOf", idx), c.call("thresholdHash", idx)  # TpchLedger
+        lid, _cid, _doc, status, _ed, _ctd, _cr, ver, _ctx = c.call("getRecord", idx)
+        found, latest = c.call("latestIndex", lid)
+        prev = c.call("linkOf", idx - 1) if idx else None
+        chain_id = int(c.rpc("eth_chainId"), 16)
+        src = q.source or {}
+        org, doc_type = src.get("org", ""), src.get("doc_type", "")
+        org_pk = c.call("orgKey", org) if org else b""
+        allowed = c.call("canIssue", org, doc_type) if org else False
+        user_pk = c.call("userKey", q.uid) if q.uid else b""
     except Exception as e:
         raise HTTPException(403, f"Kayıt kendi Besu düğümümden okunamadı: {e}")
     if on_m != q.m or int.from_bytes(on_h, "big") != int(q.h, 16):
         raise HTTPException(403, "İstek, Besu'daki kayıtla uyuşmuyor")
+    if not rules:
+        return None
+    if not found or latest != idx:
+        _deny(f"{lid} için en güncel kayıt {latest}, istek eski kayda ({idx})")
+    if q.reason_type not in kanit.REASON_TYPES:
+        _deny(f"gerekçe türü YANLIS_KAYIT ya da UNUTULMA olmalı (gelen: {q.reason_type or '-'})")
+    if org not in kanit.REASON_SOURCES[q.reason_type]:
+        _deny(f"{q.reason_type} için kaynak kurum {'/'.join(sorted(kanit.REASON_SOURCES[q.reason_type]))} olmalı")
+    if not allowed or not org_pk:
+        _deny(f"{org or '-'} kurumu {doc_type or '-'} türünde belge düzenleyemez")
+    sd = kanit.source_digest(chain_id, q.ledger["address"], lid, doc_type, q.new_doc_hash, q.new_cid)
+    try:
+        src_ok = kanit.schnorr_verify(int.from_bytes(org_pk, "big"), sd, *kanit.sig_bytes(src))
+    except (KeyError, ValueError):
+        src_ok = False
+    if not src_ok:
+        _deny(f"yeni belge {org} tarafından imzalanmamış")
+    if q.m_new != kanit.tpch_msg(chain_id, q.ledger["address"], idx, ver + 1, lid, q.new_cid,
+                                 q.new_doc_hash, status, prev):
+        _deny("yeni mesaj, istenen belgeyle uyuşmuyor")
+    ctx = kanit.ctx_digest(kanit.reason_digest(q.reason), kanit.REASON_TYPES[q.reason_type], sd, org)
+    try:
+        uid_ok = bool(user_pk) and kanit.schnorr_verify(
+            int.from_bytes(user_pk, "big"), kanit.request_digest(q.m_new, ctx, q.uid), *kanit.sig_bytes(q.uid_sig or {}))
+    except (KeyError, ValueError):
+        uid_ok = False
+    if not uid_ok:
+        _deny(f"talep eden ({q.uid or '-'}) zincirde kayıtlı değil ya da imzası geçersiz")
+    return ctx
 
 
 @app.get("/health")
@@ -111,6 +176,12 @@ def health():
 @app.get("/pub")
 def pub():
     return _ready().to_dict()
+
+
+@app.get("/signkey")
+def signkey():
+    """Onay imzası açık anahtarı (TpchLedger kurulumunda authKey olarak yazılır)."""
+    return {"id": AUTH_ID, "pk": hex(_sign_key().pk)}
 
 
 @app.post("/dkg/private")
@@ -126,7 +197,7 @@ def redact_start(q: Req):
     h = int(q.h, 16)
     if not tch.verify(pk, q.m, h, int(q.r, 16), int(q.s, 16)):
         raise HTTPException(400, "Kayıt zincirdeki hash ile uyuşmuyor")
-    _check_ledger(q)
+    _check_ledger(q, rules=False)  # kurallar /partial'da: her kurumun kararı ayrı görünsün
     with k_lock:
         if q.session in k_sessions:
             raise HTTPException(409, "Bu k oturumu zaten kullanıldı")
@@ -143,10 +214,10 @@ def partial(q: Req):
     h = int(q.h, 16)
     if not tch.verify(pk, q.m, h, int(q.r, 16), int(q.s, 16)):
         raise HTTPException(400, "Kayıt zincirdeki hash ile uyuşmuyor")
-    _check_ledger(q)
-    # Gercekte burada insan/kural motoru onayi olur. Prototipte: gerekce zorunlu.
+    ctx = _check_ledger(q)
+    # Gerçekte burada ayrıca insan onayı olur. Prototipte kural motoru: _check_ledger + gerekçe.
     if len(q.reason.strip()) < 5:
-        raise HTTPException(403, "Onay vermedi: gerekçe yetersiz (en az 5 karakter)")
+        _deny("gerekçe yetersiz (en az 5 karakter)")
     with k_lock:
         ks = k_sessions.get(q.session)
         if not ks or "k" not in ks:
@@ -154,6 +225,14 @@ def partial(q: Req):
         if ks["h"] != h or ks["m_new"] != q.m_new:
             raise HTTPException(409, "k oturumu başka bir isteğe bağlı")
         k_i, kpub = ks.pop("k"), ks["kpub"]  # tek kullanım: k_i silinir
+    share = tch.partial_adapt(pk, kpub, AUTH_ID, state["x"], k_i, h, q.m_new)
+    entry = {"t": time.time(), "reason": q.reason, "h": q.h[:16]}
+    if ctx is not None:  # Besu: onay imzası, sözleşme en az 3 tanesini ister
+        sig = kanit.schnorr_sign(_sign_key(), kanit.approval_digest(q.m_new, ctx, q.uid))
+        share["approval"] = {"id": AUTH_ID, **kanit.sig_hex(sig)}
+        entry.update({"ledger": q.ledger, "uid": q.uid, "reason_type": q.reason_type,
+                      "source": {"org": q.source["org"], "doc_type": q.source["doc_type"]},
+                      "new_doc_hash": q.new_doc_hash, "ctx": ctx.hex()})
     with open(LOG, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"t": time.time(), "reason": q.reason, "h": q.h[:16]}, ensure_ascii=False) + "\n")
-    return tch.partial_adapt(pk, kpub, AUTH_ID, state["x"], k_i, h, q.m_new)
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return share

@@ -305,6 +305,7 @@ function renderEvent(e, fresh) {
                 <span class="k">Onaylayan kurumlar</span><span class="chips"><span class="tag tag-red">${(e.approvers || []).length}/5</span>${(e.approvers || []).map(x => `<span class="tag tag-muted" title="${esc(x.name)}">${x.id}. ${esc(x.name.split(' (')[0])}</span>`).join('')}</span>
                 ${a.editor ? `<span class="k">Düzelten kullanıcı</span><span><b>${esc(a.editor)}</b> (politikayı sağladı, imzası doğrulandı)</span>` : ''}
                 <span class="k">Gerekçe</span><span>${esc(e.reason)}</span>
+                ${a.sourceOrg ? `<span class="k">Belgeye kefil kurum</span><span><b>${esc(a.sourceOrg)}</b> · ${esc(a.docType)} (imzası zincirde doğrulandı)</span>` : ''}
                 <span class="k">Kayıt sürümü</span><span>${a.version} <span style="color:#718096">(blok bağı ve hash değişmedi)</span></span>
                 <span class="k">Mesaj özeti</span><span class="mono">${esc(short(a.oldMsgDigest, 10, 4))} → ${esc(short(a.newMsgDigest, 10, 4))}</span>
             </div></li>`;

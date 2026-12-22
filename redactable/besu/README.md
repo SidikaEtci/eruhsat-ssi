@@ -2,7 +2,7 @@
 
 | Sözleşme | Python arka ucu | Redaction koşulu |
 |---|---|---|
-| `TpchLedger.sol` (TPCH) | `besu_tpch.py` | 3/5 kurum (h1), politikayı sağlayan kullanıcı (h2) ve kullanıcı imzası (σ_uid) |
+| `TpchLedger.sol` (TPCH) | `besu_tpch.py` | 3/5 kurum (h1), politikayı sağlayan kullanıcı (h2), kullanıcı imzası (σ_uid), yeni belgeyi düzenleyen kurumun kaynak imzası ve en az 3 kurumun onay imzası |
 
 Sözleşme `DLChameleon.sol` kütüphanesini kullanır (2048 bit CH doğrulaması ve Schnorr). Ortak
 yardımcılar (`DATA`, `RPC_URL`, ihraççı hesabı) `besu_common.py` dosyasındadır.
@@ -15,6 +15,36 @@ Kurum *i*, redaction isteğindeki kaydı koordinatöre güvenmeden kendi düğü
 İlk aşamadaki yalnızca h1'li TCH defteri (`RedactableLedger.sol`, `besu_chain.py`) kaldırıldı. TPCH'nin
 h1 katmanı aynı eşikli chameleon hash'tir (`tch.py`, `chain.py`). Sözleşme zincirde kalmaya devam eder
 ama proje artık onu kullanmaz; kodu git geçmişinde durur.
+
+## Redaction'ı kim yapar, ne kontrol edilir?
+
+Örnek: ruhsat sahibi Ali, ruhsatındaki yanlış adresin düzeltilmesini ister.
+
+1. **Talep eden:** Kayıt politikası kayda özeldir: `SAHIP_<ruhsatNo> or (BELEDIYE and DUZELTME_YETKILISI) or KVK`.
+   Ali'ye `SAHIP_` özniteliğini AA, belediyenin imzaladığı sahiplik belgesiyle verir (`POST /owner`,
+   `kaynak.owner_cert`). Politikayı sağlayan kullanıcı h2 çakışmasını üretir ve talebi imzalar.
+2. **Kaynak kurum:** Yeni belgenin özetini, o türü düzenlemeye yetkili kurum imzalar (`kaynak.py`).
+   Kurum anahtarları ve kurum ↔ belge türü yetkileri deploy sırasında zincire yazılır (`registerOrg`,
+   `setDocType`, yalnızca issuer). Ali kendi hazırladığı belgeyi koyamaz.
+3. **Kurumlar (3/5):** Her kurum kaydı kendi düğümünden okur ve kural motorunu uygular
+   (`authority._check_ledger`): en güncel kayıt mı, gerekçe türü ↔ kaynak kurum (YANLIS_KAYIT: BELEDIYE
+   ya da ITFAIYE, UNUTULMA: KVK), kaynak imzası, yeni mesaj, talep edenin imzası. Onaylayan kurum h1 payıyla
+   birlikte bir onay imzası verir.
+4. **Sözleşme:** h1 ve h2 çakışmasını, σ_uid'yi, kaynak imzasını ve en az `need` (3) farklı kurumun onay
+   imzasını doğrular, eski kayıtları (`not latest record`) reddeder. `approvedBy` imzalardan çıkarılır;
+   gerekçe özeti, gerekçe türü ve kaynak, onay imzalarına ve σ_uid'ye bağlıdır (`kanit.py`).
+
+İmzalanan özetler (`kanit.py`, sözleşmeyle bayt bayt aynı):
+
+```
+kaynak = sha256("E-Ruhsat|kaynak|chain=..|ledger=..|" ns(ruhsatNo) ns(tür) ns(özet) ns(cid))
+ctx    = sha256("E-Ruhsat|redact-ctx|" gerekçeÖzeti ‖ tür ‖ kaynak ‖ kurum)
+onay   = sha256("E-Ruhsat|onay|" H(m_yeni) ‖ ctx ‖ uid)
+σ_uid  = sha256("E-Ruhsat|tpch-sig|" H(m) ‖ H(C) ‖ açılımlar ‖ ctx ‖ uid)   (eklemede ctx = 0)
+```
+
+Redaction yaklaşık 6,8 milyon gas tüketir (beş ek Schnorr doğrulamasıyla). Sözleşmenin depolama düzeni
+değiştiği için eski kurulumlar `python besu_tpch.py deploy --force` ile yeniden kurulur.
 
 ## Hash'e giren mesaj
 
