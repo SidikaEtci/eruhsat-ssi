@@ -45,12 +45,13 @@ for name, text in [("orig", "Adres: YANLIS ADRES, Selcuklu"), ("fixed", "Adres: 
 EOF
 login() { curl -s -X POST -F username=$1 -F password=$2 $API/api/login | json "d['token']"; }
 ADMIN=$(login admin admin123); OFFICER=$(login zabita zabita123)
+HOLDER=$($PY -c "from eth_account import Account; print(Account.create().address)")  # test cüzdanı
 echo "Test ruhsatı: $LIC"
 
 step "1) Ruhsat ver (PDF şifrelenip IPFS'e yüklenir)"
 R=$(curl -s -X POST $API/api/issue -F license_id=$LIC -F license_type=Restoran -F "owner_name=Test Sahibi" \
   -F "business_name=Test Cafe" -F "address=YANLIS ADRES" -F citizen_id=12345678901 -F region=Selçuklu \
-  -F issue_date=2026-01-01 -F expiry_date=2030-01-01 -F pdf_file=@$TMP/orig.pdf)
+  -F issue_date=2026-01-01 -F expiry_date=2030-01-01 -F holder_id=$HOLDER -F token=$ADMIN -F pdf_file=@$TMP/orig.pdf)
 OLD_CID=$(echo "$R" | json "d['data']['ipfs_hash']")
 [ -n "$OLD_CID" ] && ok "ipfs_hash dolu: $OLD_CID" || bad "ipfs_hash boş: $R"
 $IPFS pin ls --type=recursive | grep -q "$OLD_CID" && ok "CID IPFS'te pinli" || bad "CID pinli değil"

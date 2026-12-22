@@ -109,3 +109,25 @@ def test_aa_rejects_bad_registration():
     aa.register("ayse.yilmaz", u.pk, sig)
     with pytest.raises(PermissionError):
         aa.ukeygen("ayse.yilmaz", tpch.sign(other, keygen_msg("ayse.yilmaz")))
+
+
+def test_cuzdan_adresiyle_yeni_sahip_yalnizca_belediye_belgesiyle_eklenir(tmp_path):
+    """Ruhsatı kabul eden sahip (uid = cüzdan adresi) yalnızca kendi kaydının politikasını sağlar."""
+    import abe
+    import kaynak
+    import tpch
+    from attr_authority import AttributeAuthority, keygen_msg, policy_for
+    aa, uid = AttributeAuthority(tmp_path / "aa", org_dir=tmp_path / "orgs"), "0x" + "a1" * 20
+    cert = kaynak.owner_cert("2026-KON-001", uid, base=tmp_path / "orgs")
+    with pytest.raises(PermissionError):
+        aa.grant_owner({**cert, "uid": "0x" + "b2" * 20})  # başkasının belgesi
+    assert "0x" + "b2" * 20 not in aa.roster
+    aa.grant_owner(cert)
+    aa = AttributeAuthority(tmp_path / "aa", org_dir=tmp_path / "orgs")  # yeniden başlatma
+    u, sig = tpch.user_setup(uid)
+    assert aa.register(uid, u.pk, sig) == ["VATANDAS", "SAHIP_2026_KON_001"]
+    key = aa.ukeygen(uid, tpch.sign(u, keygen_msg(uid)))
+    secret = b"\x07" * 256
+    assert abe.decrypt(aa.mpk, key, abe.encrypt(aa.mpk, policy_for("2026-KON-001"), secret)) == secret
+    with pytest.raises(abe.PolicyNotSatisfied):
+        abe.decrypt(aa.mpk, key, abe.encrypt(aa.mpk, policy_for("2026-KON-002"), secret))

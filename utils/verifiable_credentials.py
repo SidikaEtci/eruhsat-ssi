@@ -3,27 +3,33 @@ W3C Verifiable Credentials for Turkish municipal e-licenses.
 """
 import hashlib
 import json
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, timezone
 from typing import Dict, List, Tuple
 
 import config
 from utils.crypto import CryptoManager
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def holder_did(address: str) -> str:
+    """Sahibin DID'i cüzdan adresinden türetilir (did:pkh). TCKN'den türetilmez: 11 haneli numara özetinden bulunabilir."""
+    return f"did:pkh:eip155:1:{address.lower()}"
+
+
 class VerifiableCredentialManager:
     """Creates and verifies W3C Verifiable Credentials for the municipality."""
 
     def __init__(self):
-        self.private_key, self.public_key = CryptoManager.generate_keypair(
-            seed=config.ISSUER_SEED
-        )
+        self.private_key, self.public_key = CryptoManager.issuer_keypair()
         self.issuer_did = config.ISSUER_DID
 
     def create_credential(self, license_data: dict) -> dict:
-        holder_did = self._create_holder_did(license_data["citizen_id"])
-
         credential_subject = {
-            "id": holder_did,
+            "id": holder_did(license_data["holder_id"]),
             "licenseId": license_data["license_id"],
             "licenseType": license_data["license_type"],
             "businessName": license_data.get("business_name"),
@@ -32,9 +38,12 @@ class VerifiableCredentialManager:
             "address": license_data.get("address"),
             "validFrom": license_data["issue_date"],
             "validUntil": license_data["expiry_date"],
+            # Zincirdeki son kaydın belge özetiyle karşılaştırılır: belge düzeltilirse bu kopya geçersiz olur
+            "documentHash": license_data["document_hash"],
         }
 
         credential = {
+            "id": f"urn:uuid:{uuid.uuid4()}",
             "@context": [
                 "https://www.w3.org/2018/credentials/v1",
                 config.CREDENTIAL_CONTEXT,
@@ -44,16 +53,12 @@ class VerifiableCredentialManager:
                 "id": self.issuer_did,
                 "name": config.ISSUER_NAME,
             },
-            "issuanceDate": datetime.now().isoformat() + "Z",
-            "expirationDate": (datetime.now() + timedelta(days=365)).isoformat() + "Z",
+            "issuanceDate": _now(),
+            "expirationDate": f"{license_data['expiry_date'][:10]}T23:59:59+03:00",
             "credentialSubject": credential_subject,
         }
         credential["proof"] = self._create_proof(credential)
         return credential
-
-    def _create_holder_did(self, citizen_id: str) -> str:
-        hashed = hashlib.sha256(citizen_id.encode()).hexdigest()[:16]
-        return f"{config.DID_PREFIX}:holders:{hashed}"
 
     def _create_proof(self, credential: dict) -> dict:
         canonical = json.dumps(credential, sort_keys=True, ensure_ascii=False)
@@ -72,8 +77,8 @@ class VerifiableCredentialManager:
             if not proof:
                 return False, "No proof found"
 
-            credential_copy = credential.copy()
-            del credential_copy["proof"]
+            # stored_at cüzdana kabulde eklenir, imzalı içeriğe dahil değil
+            credential_copy = {k: v for k, v in credential.items() if k not in ("proof", "stored_at")}
             canonical = json.dumps(credential_copy, sort_keys=True, ensure_ascii=False)
 
             if not CryptoManager.verify_signature(
@@ -83,8 +88,8 @@ class VerifiableCredentialManager:
 
             expiration = credential.get("expirationDate")
             if expiration:
-                exp_date = datetime.fromisoformat(expiration.replace("Z", ""))
-                if datetime.now() > exp_date:
+                exp_date = datetime.fromisoformat(expiration.replace("Z", "+00:00"))
+                if datetime.now(timezone.utc) > exp_date:
                     return False, "Credential expired"
 
             return True, "Credential valid"

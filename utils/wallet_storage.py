@@ -1,103 +1,97 @@
-"""
-JSON persistence for MetaMask wallet records, credential offers, and challenges.
-"""
+"""Cüzdan dosyaları: data/wallets/<adres>.json (kabul edilen ruhsatlar ve bekleyen teklifler)."""
 import json
-from datetime import datetime
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import config
 
 WALLETS_DIR = config.DATA_DIR / "wallets"
 WALLETS_DIR.mkdir(parents=True, exist_ok=True)
-CHALLENGES_FILE = config.DATA_DIR / "wallet_challenges.json"
+LOCK = threading.RLock()  # oku-değiştir-yaz işlemleri aynı anda çalışmasın
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def license_id_of(credential: dict) -> str | None:
+    return credential.get("credentialSubject", {}).get("licenseId")
 
 
 def _wallet_path(address: str) -> Path:
     return WALLETS_DIR / f"{address.lower()}.json"
 
 
-def _load_challenges() -> dict:
-    if not CHALLENGES_FILE.exists():
-        return {}
-    try:
-        with open(CHALLENGES_FILE, "r", encoding="utf-8") as file:
-            return json.load(file)
-    except json.JSONDecodeError:
-        return {}
-
-
-def _save_challenges(data: dict) -> None:
-    with open(CHALLENGES_FILE, "w", encoding="utf-8") as file:
-        json.dump(data, file, indent=2, ensure_ascii=False)
-
-
 def get_wallet(address: str) -> dict | None:
     path = _wallet_path(address)
     if not path.exists():
         return None
-    with open(path, "r", encoding="utf-8") as file:
-        return json.load(file)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_wallet(address: str, wallet_data: dict) -> None:
-    with open(_wallet_path(address), "w", encoding="utf-8") as file:
-        json.dump(wallet_data, file, indent=2, ensure_ascii=False)
+def save_wallet(address: str, wallet: dict) -> None:
+    path = _wallet_path(address)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(wallet, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
 
 
-def add_pending_offer(address: str, offer: dict) -> bool:
-    wallet = get_wallet(address)
-    if not wallet:
-        return False
-    wallet.setdefault("pending_offers", []).append(offer)
-    save_wallet(address, wallet)
-    return True
+def ensure_wallet(address: str) -> dict:
+    with LOCK:
+        wallet = get_wallet(address)
+        if wallet is None:
+            wallet = {"holder_id": address.lower(), "credentials": [], "pending_offers": [],
+                      "created_at": now_iso()}
+            save_wallet(address, wallet)
+        return wallet
 
 
-def get_pending_offers(address: str) -> list:
-    wallet = get_wallet(address)
-    return wallet.get("pending_offers", []) if wallet else []
-
-
-def accept_pending_offer(address: str, offer_id: str) -> dict | None:
-    wallet = get_wallet(address)
-    if not wallet:
-        return None
-
-    for index, offer in enumerate(wallet.get("pending_offers", [])):
-        if offer.get("offer_id") != offer_id:
-            continue
-        credential = offer["credential"]
-        credential["stored_at"] = datetime.now().isoformat() + "Z"
-        wallet.setdefault("credentials", []).append(credential)
-        wallet["pending_offers"].pop(index)
+def put_offer(address: str, offer: dict) -> None:
+    """Teklifi ekler; aynı ruhsatın bekleyen eski teklifinin yerine geçer."""
+    with LOCK:
+        wallet = ensure_wallet(address)
+        wallet["pending_offers"] = [o for o in wallet.get("pending_offers", [])
+                                    if o["license_id"] != offer["license_id"]] + [offer]
         save_wallet(address, wallet)
-        return {"license_id": offer.get("license_id"), "credential": credential}
-
-    return None
 
 
-def get_credentials(address: str) -> list:
-    wallet = get_wallet(address)
-    return wallet.get("credentials", []) if wallet else []
+def accept_offer(address: str, offer_id: str) -> str | None:
+    """Teklifi cüzdana taşır; aynı ruhsatın eski kopyasının yerine geçer. Döner: ruhsat no."""
+    with LOCK:
+        wallet = get_wallet(address) or {}
+        offer = next((o for o in wallet.get("pending_offers", []) if o["offer_id"] == offer_id), None)
+        if offer is None:
+            return None
+        lid = offer["license_id"]
+        wallet["pending_offers"].remove(offer)
+        wallet["credentials"] = [c for c in wallet.get("credentials", []) if license_id_of(c) != lid]
+        wallet["credentials"].append({**offer["credential"], "stored_at": now_iso()})
+        save_wallet(address, wallet)
+        return lid
 
 
 def get_credential(address: str, license_id: str) -> dict | None:
-    for credential in get_credentials(address):
-        subject = credential.get("credentialSubject", {})
-        if subject.get("licenseId") == license_id:
+    for credential in (get_wallet(address) or {}).get("credentials", []):
+        if license_id_of(credential) == license_id:
             return credential
     return None
 
 
-def store_challenge(challenge_id: str, challenge: dict) -> None:
-    challenges = _load_challenges()
-    challenges[challenge_id] = challenge
-    _save_challenges(challenges)
+def remove_license(address: str, license_id: str) -> None:
+    """Unutulma hakkı: ruhsatın kopyasını ve bekleyen teklifini siler."""
+    with LOCK:
+        wallet = get_wallet(address)
+        if wallet is None:
+            return
+        wallet["credentials"] = [c for c in wallet.get("credentials", []) if license_id_of(c) != license_id]
+        wallet["pending_offers"] = [o for o in wallet.get("pending_offers", []) if o["license_id"] != license_id]
+        wallet.get("owner_rights", {}).pop(license_id, None)
+        save_wallet(address, wallet)
 
 
-def consume_challenge(challenge_id: str) -> dict | None:
-    challenges = _load_challenges()
-    challenge = challenges.pop(challenge_id, None)
-    if challenge is not None:
-        _save_challenges(challenges)
-    return challenge
+def set_owner_right(address: str, license_id: str, state: str) -> None:
+    with LOCK:
+        wallet = ensure_wallet(address)
+        wallet.setdefault("owner_rights", {})[license_id] = state
+        save_wallet(address, wallet)

@@ -59,7 +59,7 @@ class AttributeAuthority:
                 self.users = {u: int(pk, 16) for u, pk in json.loads((self.dir / "users.json").read_text()).items()}
             if (self.dir / "owners.json").exists():
                 for uid, attrs in json.loads((self.dir / "owners.json").read_text()).items():
-                    self.roster.setdefault(uid, [])
+                    self.roster.setdefault(uid, ["VATANDAS"])
                     self.roster[uid] += [a for a in attrs if a not in self.roster[uid]]
         else:
             self.mpk, self.msk = abe.setup()  # TPCH.AAuthSetup
@@ -96,12 +96,11 @@ class AttributeAuthority:
         """Belediyenin imzaladığı sahiplik belgesiyle (kaynak.owner_cert) SAHIP_<ruhsatNo> özniteliği verir.
         Kullanıcı yeni özniteliği kullanmak için anahtarını yeniden ister (ukeygen)."""
         uid, lid = cert.get("uid", ""), cert.get("license_id", "")
-        if uid not in self.roster:
-            raise PermissionError(f"Tanınmayan kullanıcı: {uid}")
-        if not lid or not kaynak.verify_owner_cert(cert, self.org_dir):
+        if not uid or not lid or not kaynak.verify_owner_cert(cert, self.org_dir):
             raise PermissionError("Sahiplik belgesi belediye tarafından imzalanmamış")
         attr = owner_attr(lid)
         with self.lock:
+            self.roster.setdefault(uid, ["VATANDAS"])  # yeni ruhsat sahibi (uid = cüzdan adresi)
             if attr not in self.roster[uid]:
                 self.roster[uid].append(attr)
             if self.dir:
@@ -225,7 +224,8 @@ if FastAPI:
 
     @app.post("/owner")
     def owner(q: OwnerReq):
-        """Belediye: "uid bu ruhsatın sahibidir" (imzalı). Prototipte e-Devlet doğrulamasının yerine."""
+        """Belediye: "uid bu ruhsatın sahibidir" (imzalı). Prototipte e-Devlet doğrulamasının yerine.
+        uid, demo kullanıcısı ya da sahibin cüzdan adresidir."""
         try:
             return {"uid": q.uid, "attrs": _get().grant_owner(q.model_dump())}
         except PermissionError as e:

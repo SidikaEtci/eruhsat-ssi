@@ -138,7 +138,24 @@ geliştirme için dosya defteri (`chain.py`, yalnızca h1) kullanılır.
   ve düzelten kişinin kayda geçmesi bunlardan bazıları.
 DKG yenilenirse `y` değişir. Bu durumda `deploy --force` ile yeni sözleşme kurulmalıdır.
 
+## Ruhsat sahibinin cüzdanı
+
+- **İhraç:** ruhsat bir cüzdan adresine (MetaMask) verilir. Belge yüklenip zincir kaydı yazıldıktan sonra belediyenin
+  imzaladığı ruhsat (VC) sahibin cüzdanına teklif olarak gider. VC, belgenin özetini (`documentHash`) içerir.
+- **Açma ve gösterme:** sahip tek kullanımlık mesajları MetaMask ile imzalar (`services/wallet.py`). Zabıtaya 5 dakikalık,
+  bir kez kullanılan kod gösterir.
+- **Kontrol:** belediyenin imzası, sahibin imzası ve defterdeki son kayıt birlikte aranır. Belge özeti değiştiyse eski
+  kopya geçersizdir (`superseded`). Askı ve kapanış yeni kayıttır (`POST /api/license/status`).
+- **Kabul:** sahip ruhsatı kabul edince AA, belediyenin sahiplik belgesiyle `SAHIP_<ruhsatNo>` özniteliğini verir
+  (`backend.grant_owner`, uid = cüzdan adresi).
+- Hikâyenin tamamı: `.venv/bin/python scripts/demo_wallet.py`
+
 ## Sınırlar
+
+- Askı ya da kapanış yeni kayıt eklediği için aynı belgenin CID'i ve özeti önceki kayıtta da durur. Redaction yalnızca en
+  güncel kaydı değiştirir: bu ruhsatlarda unutulma hakkı sonrasında önceki kayıtta eski CID ve özet kalır. Belgenin kendisi
+  IPFS'ten silinir.
+- Ruhsatın kopyası sunucudaki cüzdan dosyasındadır; sahibin elinde olan yalnızca imza anahtarıdır.
 
 - Besu'da blok geçmişi değişmez. `append` işleminin calldata'sında eski CID ve belge özeti kalır.
   Unutulma hakkı bu yüzden şu üç önleme dayanır: zincire kişisel veri yazılmaz, belge şifreli

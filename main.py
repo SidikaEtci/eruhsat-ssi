@@ -31,18 +31,19 @@ def issue_license_interactive(issuer: LicenseIssuer):
         "business_name": input("Business Name: ").strip(),
         "address": input("Address: ").strip(),
         "citizen_id": input("National ID: ").strip(),
+        "holder_id": input("Owner's Wallet Address (0x...): ").strip(),
         "region": input(f"District ({', '.join(config.DISTRICTS[:3])}...): ").strip(),
         "issue_date": input("Issue Date (YYYY-MM-DD): ").strip(),
         "expiry_date": input("Expiry Date (YYYY-MM-DD): ").strip(),
     }
 
-    pdf_path = input("PDF Path (press Enter to skip): ").strip()
-    if pdf_path and not Path(pdf_path).exists():
+    pdf_path = input("PDF Path: ").strip()
+    if not Path(pdf_path).is_file():
         print(f"   PDF file not found: {pdf_path}")
-        pdf_path = None
+        return
 
     try:
-        result = issuer.issue_license(license_data, pdf_path or None)
+        result = issuer.issue_license(license_data, pdf_path)
         print(f"\n   License issued: {result['license_id']}")
         if result.get("ipfs_hash"):
             print(f"  IPFS: {result['ipfs_hash']}")
