@@ -187,6 +187,27 @@ class CryptoManager:
         return private_key, private_key.public_key()
 
     @staticmethod
+    def issuer_keypair():
+        """Belediyenin Ed25519 anahtarı (config.ISSUER_KEY_FILE); yoksa rastgele üretilir."""
+        path = config.ISSUER_KEY_FILE
+        if not path.exists():
+            pem = ed25519.Ed25519PrivateKey.generate().private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(pem)
+            try:
+                os.link(tmp, path)  # aynı anda başlayan ikinci süreç anahtarı ezemez
+            except FileExistsError:
+                pass
+            finally:
+                os.unlink(tmp)
+        private_key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        return private_key, private_key.public_key()
+
+    @staticmethod
     def sign_data(data: dict, private_key) -> str:
         logger.info("Serializing dictionary payload and signing with Ed25519 private key...")
         data_bytes = json.dumps(data, sort_keys=True).encode()

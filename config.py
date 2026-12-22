@@ -22,7 +22,8 @@ ISSUER_DID = DID_PREFIX
 # Eski kayıtlardaki ihraççı DID'i (iptal yetkisi için aynı kurum sayılır)
 LEGACY_ISSUER_DIDS = ("did:indy:tr:konya:municipality",)
 # Ed25519 VC imza anahtarının tohumu — değişirse eski VC'ler doğrulanamaz
-ISSUER_SEED = "konya_municipality_license_seed0"
+# Belediyenin ruhsat imzalama anahtarı koda yazılmaz: ilk kullanımda üretilir (utils/crypto.py)
+ISSUER_KEY_FILE = KEYS_DIR / "issuer_ed25519.pem"
 CREDENTIAL_CONTEXT = "https://konya.bel.tr/credentials/v1"
 LICENSE_PREFIX = "KON"
 LICENSE_ID_EXAMPLE = f"2026-{LICENSE_PREFIX}-001"
@@ -34,6 +35,10 @@ APP_NAME = f"{CITY_NAME} E-License Platform"
 # IPFS
 IPFS_HOST = os.environ.get("IPFS_HOST", "127.0.0.1")
 IPFS_PORT = int(os.environ.get("IPFS_PORT", "5001"))
+
+# Cüzdan: MetaMask giriş mesajında yalnızca bu adresler yer alabilir (sahte site imza toplayamasın)
+WALLET_DOMAINS = [d.strip() for d in os.environ.get(
+    "WALLET_DOMAINS", "localhost:8000,127.0.0.1:8000").split(",") if d.strip()]
 
 # Güvenlik
 ENCRYPTION_SECRET = os.environ.get(

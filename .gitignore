@@ -1,6 +1,6 @@
 # Virtual Environment
 venv/
-.venv/
+.venv
 
 # Python Cache
 __pycache__/
@@ -14,6 +14,7 @@ kubo/
 # SSI & IPFS Specific
 data/keys/
 data/documents/
+data/wallets/
 data/credentials.json
 .env
 

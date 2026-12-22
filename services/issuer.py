@@ -1,116 +1,121 @@
 """
 Issuer service — Konya Büyükşehir Belediyesi için dijital ruhsat ihracı.
 """
+import hashlib
 import json
+import re
+import threading
 from datetime import datetime
 from pathlib import Path
 
 import config
 from contracts.license_contract import LicenseContract
+from redactable import backend
+from services.wallet import WalletService, normalize_address
 from utils.blockchain_logger import BlockchainLogger
+from utils.crypto import CryptoManager
 from utils.ipfs_manager import IPFSManager
 from utils.verifiable_credentials import VerifiableCredentialManager
+
+# Büyük harf, rakam ve tire: dosya adlarında ve SAHIP_<ruhsatNo> özniteliğinde çakışma olmasın
+LICENSE_ID_RE = re.compile(r"[A-Z0-9]+(-[A-Z0-9]+)*")
+CORRECTABLE_FIELDS = ("license_type", "owner_name", "business_name", "address", "region", "issue_date", "expiry_date")
+STATUSES = ("ACTIVE", "SUSPENDED", "CLOSED")
 
 
 class LicenseIssuer:
     """Ruhsat ihracı: akıllı sözleşme kuralları, şifreli IPFS, VC, redakte edilebilir zincir."""
 
-    def __init__(self):
+    def __init__(self, wallets: WalletService | None = None):
         self.ipfs = IPFSManager()
+        self.wallets = wallets or WalletService()
+        self.lock = threading.RLock()  # JSON dosyalarını aynı anda iki işlem yazmasın
         print(f"   License Issuer initialized ({config.CITY_NAME})")
 
     # ------------------------------------------------------------------ #
     # ISSUE
     # ------------------------------------------------------------------ #
     def issue_license(self, license_data: dict, pdf_path: str | None = None) -> dict:
-        license_id = license_data.get("license_id", f"LIC-{int(datetime.now().timestamp())}")
-        license_data["license_id"] = license_id
-        license_data["city_name"] = config.CITY_NAME
-        license_data["authority"] = config.ISSUER_NAME
-
-        print(f"\n--- ISSUING LICENSE: {license_id} ---")
-
-        # 1. Akıllı sözleşme kuralları (tekrar, tarih, TCKN, ihraççı yetkisi)
-        contract_result = LicenseContract().issue_license(license_data, config.ISSUER_DID)
-        if not contract_result.get("success"):
-            raise Exception(f"Smart Contract: {contract_result.get('message')}")
-
-        # 2. IPFS (şifreli)
-        ipfs_hash, document_hash = "", ""
-        if pdf_path and Path(pdf_path).exists():
-            try:
-                res = self.ipfs.upload_encrypted_document(pdf_path, license_id)
-                ipfs_hash = res["ipfs_hash"]
-                document_hash = res["document_hash"]
-            except Exception as exc:
-                print(f"   IPFS Upload failed: {exc}")
-
-        # 3. W3C Verifiable Credential (Ed25519)
-        credential = VerifiableCredentialManager().create_credential(license_data)
-
-        # 4. Blokzincir kaydı
-        try:
-            BlockchainLogger().add_block({
-                "action": "ISSUE_LICENSE",
-                "credential": credential,
-                "ipfs_hash": ipfs_hash,
-            })
-        except Exception as exc:
-            print(f"   Blockchain log failed: {exc}")
-
-        # 5. Redakte edilebilir zincir (CID + belge özeti)
-        self._add_redactable_record(license_id, ipfs_hash, document_hash)
-
-        # 6. Cüzdana teklif (holder_id verildiyse)
-        holder_id = (license_data.get("holder_id") or "").strip()
-        if holder_id:
-            try:
-                from services.wallet import WalletService
-                WalletService().offer_credential(holder_id, credential)
-            except Exception as exc:
-                print(f"   Wallet offer failed: {exc}")
-
-        # 7. Veritabanına kaydet
-        now = datetime.now().isoformat()
-        record = {
-            **{k: v for k, v in license_data.items() if k != "holder_id"},
-            "ipfs_hash": ipfs_hash,
-            "document_hash": document_hash,
-            "verifiable_credential": credential,
-            "issued_at": now,
-            "created_at": now,
+        """Ruhsatı verir ve imzalı kopyasını sahibinin cüzdanına gönderir.
+        Belge yüklenemez ya da zincir kaydı yazılamazsa ruhsat verilmez, cüzdana da bir şey gitmez."""
+        license_id = str(license_data.get("license_id") or "").strip()
+        if not LICENSE_ID_RE.fullmatch(license_id):
+            raise ValueError(f"License No must look like {config.LICENSE_ID_EXAMPLE} (A-Z, 0-9 and '-')")
+        if not pdf_path or not Path(pdf_path).exists():
+            raise ValueError("PDF document is required")
+        license_data = {
+            **license_data,
+            "license_id": license_id,
+            "holder_id": normalize_address(license_data.get("holder_id")),
+            "city_name": config.CITY_NAME,
+            "authority": config.ISSUER_NAME,
         }
-        self._save_record(record)
+
+        with self.lock:
+            print(f"\n--- ISSUING LICENSE: {license_id} ---")
+            contract = LicenseContract()
+            self._check_rules(contract, license_data)
+
+            # 1. IPFS (şifreli) + redakte edilebilir zincir (CID + belge özeti)
+            res = self.ipfs.upload_encrypted_document(pdf_path, license_id)
+            ipfs_hash, document_hash = res["ipfs_hash"], res["document_hash"]
+            license_data["document_hash"] = document_hash
+            try:
+                chain = backend.get_chain()
+                if chain.find(license_id) is not None:
+                    raise ValueError(f"License {license_id} is already registered on the ledger")
+                b = backend.add_record(chain, license_id, ipfs_hash, document_hash)
+            except Exception:
+                if not self._cid_in_use(ipfs_hash):
+                    self.ipfs.unpin_and_gc(ipfs_hash)
+                raise
+            print(f"   Redactable chain [{chain.backend}]: kayıt {b['block_number']} ({b['hash'][:18]}...)")
+
+            # 2. Akıllı sözleşme durumu ve belediyenin imzaladığı ruhsat (VC)
+            contract_result = contract.issue_license(license_data, config.ISSUER_DID)
+            if not contract_result.get("success"):
+                raise Exception(f"Smart Contract: {contract_result.get('message')}")
+            credential = VerifiableCredentialManager().create_credential(license_data)
+            self._log("ISSUE_LICENSE", license_id, credential, ipfs_hash=ipfs_hash)
+
+            # 3. Veritabanı, ardından cüzdana teklif
+            now = datetime.now().isoformat()
+            self._save_record({
+                **license_data,
+                "status": "ACTIVE",
+                "ipfs_hash": ipfs_hash,
+                "document_hashes": [document_hash],
+                "verifiable_credential": credential,
+                "issued_at": now,
+                "created_at": now,
+            })
+            self.wallets.offer_credential(license_data["holder_id"], credential)
 
         return {
             "license_id": license_id,
             "city_name": config.CITY_NAME,
             "ipfs_hash": ipfs_hash,
             "document_hash": document_hash,
-            "holder_id": holder_id,
+            "holder_id": license_data["holder_id"],
             "issued_at": now,
-            "license_data": license_data,
         }
 
     # ------------------------------------------------------------------ #
     # HOOKS / HELPERS
     # ------------------------------------------------------------------ #
-    def _add_redactable_record(self, license_id: str, ipfs_hash: str, document_hash: str):
-        """Redakte edilebilir zincire CID + belge özeti yazar (hata ihracı durdurmaz).
-        TPCH defterinde kayıt, ihraç eden personelin cüzdanıyla imzalanır ve politika ile şifrelenir."""
-        try:
-            from redactable import backend
-            chain = backend.get_chain()
-            if backend.is_tpch(chain):
-                b = chain.add_license_record(license_id, ipfs_hash, document_hash,
-                                             backend.wallet(backend.TPCH_ISSUER_UID))
-            else:
-                b = chain.add_license_record(license_id, ipfs_hash, document_hash)
-            print(f"   Redactable chain [{chain.backend}]: kayıt {b['block_number']} ({b['hash'][:18]}...)")
-            return b
-        except Exception as exc:
-            print(f"   Redactable chain kaydı başarısız: {exc}")
-            return None
+    @staticmethod
+    def _check_rules(contract: LicenseContract, license_data: dict, check_duplicate: bool = True):
+        failure = contract._validate_issue_rules(license_data, config.ISSUER_DID, check_duplicate)
+        if failure:
+            raise ValueError(f"Smart Contract: {failure['message']}")
+
+    @staticmethod
+    def _log(action: str, license_id: str, credential: dict | None = None, **extra):
+        """Silinemeyen günlüğe yalnızca ruhsat numarası ve VC özeti yazılır, kişisel veri yazılmaz."""
+        if credential:
+            canonical = json.dumps(credential, sort_keys=True, ensure_ascii=False)
+            extra["credential_hash"] = hashlib.sha256(canonical.encode()).hexdigest()
+        BlockchainLogger().add_block({"action": action, "license_id": license_id, **extra})
 
     # ------------------------------------------------------------------ #
     # REDACT
@@ -123,18 +128,39 @@ class LicenseIssuer:
         authority_ids=(1, 2, 3, 4, 5),
         uid: str | None = None,
         reason_type: str = "YANLIS_KAYIT",
+        corrections: dict | None = None,
     ) -> dict:
         """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
         eski CID'i siler. Blok hash'i değişmez.
         TPCH defterinde uid (işlemi yapan kullanıcı) kaydın politikasını da sağlamalıdır;
         sağlamıyorsa kurumlara gidilmeden PolicyDenied fırlatılır. Yeni belgenin özetini gerekçe
         türüne uygun kurum imzalar (YANLIS_KAYIT: belediye, UNUTULMA: KVK). Prototipte bu servis
-        belgeyi yükleyen kurumun yerine geçer ve imzayı redactable/kaynak.py atar."""
-        from redactable import backend
+        belgeyi yükleyen kurumun yerine geçer ve imzayı redactable/kaynak.py atar.
+        corrections: ruhsatta düzeltilen alanlar (CORRECTABLE_FIELDS). Yanlış kayıtta sahibin cüzdanına
+        yeniden imzalanmış ruhsat gider; unutulma hakkında cüzdandaki kopya ve kişisel alanlar silinir."""
+        with self.lock:
+            return self._redact_document(license_id, new_pdf_path, reason, authority_ids, uid, reason_type,
+                                         corrections or {})
 
+    def _redact_document(self, license_id, new_pdf_path, reason, authority_ids, uid, reason_type, corrections):
         info = self.get_license(license_id)
         if not info:
             raise KeyError(f"Ruhsat bulunamadı: {license_id}")
+        if info.get("forgotten"):
+            raise ValueError("Bu ruhsatın kişisel verileri unutulma hakkıyla silinmiş, artık düzeltilemez")
+        forget = reason_type == "UNUTULMA"
+        unknown = set(corrections) - set(CORRECTABLE_FIELDS)
+        if unknown:
+            raise ValueError(f"Düzeltilemeyen alanlar: {', '.join(sorted(unknown))}")
+        if forget and corrections:
+            raise ValueError("Unutulma hakkında alan düzeltilmez, kişisel alanlar silinir")
+        contract = LicenseContract()
+        if corrections:
+            self._check_rules(contract, {**info, **corrections}, check_duplicate=False)
+        used = info.get("document_hashes") or [info.get("document_hash")]
+        if CryptoManager.calculate_hash(new_pdf_path) in used:
+            # Aynı belge özetine dönülürse cüzdandaki eski kopya yeniden geçerli görünürdü
+            raise ValueError("Bu belge bu ruhsat için daha önce kullanılmış, düzeltilmiş yeni belgeyi yükleyin")
 
         res = self.ipfs.upload_encrypted_document(new_pdf_path, license_id)
         new_cid, new_doc_hash = res["ipfs_hash"], res["document_hash"]
@@ -158,13 +184,32 @@ class LicenseIssuer:
             self.ipfs.unpin_and_gc(new_cid)   # onay yoksa yeni yüklemeyi geri al
             raise
 
-        # Veritabanını güncelle
+        # Zincir dışı kopyaları ve cüzdanı güncelle
+        holder = info.get("holder_id")
         info.update({
+            **corrections,
             "ipfs_hash": new_cid,
             "document_hash": new_doc_hash,
+            "document_hashes": [*used, new_doc_hash],
             "redacted_at": datetime.now().isoformat(),
         })
+        out["wallet"] = "none"  # cüzdansız eski kayıt
+        if forget:
+            if holder:
+                self.wallets.forget_license(holder, license_id)
+                out["wallet"] = "removed"
+            for key in (*LicenseContract.PERSONAL_FIELDS, "verifiable_credential"):
+                info.pop(key, None)
+            info["forgotten"] = True
+        elif holder:
+            info["verifiable_credential"] = VerifiableCredentialManager().create_credential(info)
+        contract.update_license(license_id, corrections, forget=forget)
+        (config.DOCUMENTS_DIR / f"{license_id}.pdf").unlink(missing_ok=True)  # eski sürümün bıraktığı açık kopya
         self._save_record(info)
+        self._log("FORGET_LICENSE" if forget else "REDACT_LICENSE", license_id, info.get("verifiable_credential"))
+        if holder and not forget:
+            self.wallets.offer_credential(holder, info["verifiable_credential"], update=True)
+            out["wallet"] = "sent"
 
         # Eski belgeyi IPFS'ten kaldır (başka kayıt kullanmıyorsa)
         old_cid = out["old_cid"]
@@ -172,6 +217,31 @@ class LicenseIssuer:
         if old_cid and old_cid != new_cid and not self._cid_in_use(old_cid):
             out["old_cid_removed"] = self.ipfs.unpin_and_gc(old_cid)
         return out
+
+    # ------------------------------------------------------------------ #
+    # DURUM (redaction değildir: zincire yeni kayıt eklenir)
+    # ------------------------------------------------------------------ #
+    def set_status(self, license_id: str, status: str) -> dict:
+        """Askıya alma, yeniden açma ve kapanış. Belge aynı kalır, cüzdandaki kopya yeni durumu gösterir."""
+        if status not in STATUSES:
+            raise ValueError(f"Durum {', '.join(STATUSES)} olmalı (gelen: {status})")
+        with self.lock:
+            info = self.get_license(license_id)
+            chain = backend.get_chain()
+            latest = backend.latest_record(license_id, chain)
+            if not info or latest is None:
+                raise KeyError(f"Ruhsat ya da zincir kaydı bulunamadı: {license_id}")
+            if latest["status"] == "CLOSED":
+                raise ValueError("Kapanan ruhsatın durumu değiştirilemez")
+            if latest["status"] == status:
+                raise ValueError(f"Ruhsat zaten bu durumda: {status}")
+            b = backend.add_record(chain, license_id, latest["ipfs_cid"], latest["document_hash"], status=status)
+            info["status"] = status
+            self._save_record(info)
+            LicenseContract().update_license(license_id, {"status": status})
+            self._log("STATUS_CHANGE", license_id, status=status)
+        return {"license_id": license_id, "status": status, "previous": latest["status"],
+                "block_number": b["block_number"]}
 
     def _cid_in_use(self, cid: str) -> bool:
         return any(lic.get("ipfs_hash") == cid for lic in self.list_licenses())

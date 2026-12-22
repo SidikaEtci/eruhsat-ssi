@@ -348,8 +348,9 @@
                     </div>
 
                     <div class="form-group">
-                        <label>  Citizen Wallet ID (Ethereum address or DID, optional)</label>
-                        <input type="text" name="holder_id" placeholder="0x… (optional)" style="font-family: monospace;">
+                        <label>Owner's Wallet Address (MetaMask) *</label>
+                        <input type="text" name="holder_id" placeholder="0x…" pattern="0x[0-9a-fA-F]{40}" title="0x followed by 40 characters" style="font-family: monospace;" required>
+                        <small>The signed license is sent to this wallet. Only its owner can open it.</small>
                     </div>
 
                     <div class="form-group">
@@ -375,8 +376,8 @@
                     </div>
 
                     <div class="form-group">
-                        <label>PDF Document (Optional)</label>
-                        <input type="file" name="pdf_file" accept=".pdf">
+                        <label>PDF Document *</label>
+                        <input type="file" name="pdf_file" accept=".pdf" required>
                     </div>
 
                     <button type="submit" class="btn">Issue License</button>
@@ -465,6 +466,12 @@
             
             const form = e.target;
             const formData = new FormData(form);
+            const authToken = localStorage.getItem('auth_token');
+            if (!authToken) {
+                window.location.href = '/login.html';
+                return;
+            }
+            formData.append('token', authToken);
             
             // Show loading
             document.getElementById('issueLoading').style.display = 'block';
@@ -490,7 +497,7 @@
                         <h3>   ${data.message}</h3>
                         <p><strong>License No:</strong> ${formData.get('license_id')}</p>
                         ${data.data?.ipfs_hash ? `<p><strong>IPFS Hash:</strong> ${data.data.ipfs_hash.substring(0, 20)}...</p>` : ''}
-                        ${data.data?.holder_id ? `<p><strong>  Wallet Offer Sent:</strong> ${data.data.holder_id.slice(0,6)}…${data.data.holder_id.slice(-4)} — citizen must accept in <a href="/wallet" target="_blank" style="color:#f6851b">Digital Wallet</a></p>` : ''}
+                        ${data.data?.holder_id ? `<p><strong>Sent to Wallet:</strong> ${data.data.holder_id.slice(0,6)}…${data.data.holder_id.slice(-4)} — the owner must accept it in <a href="/wallet" target="_blank" style="color:#f6851b">Digital Wallet</a></p>` : ''}
                         <div style="background: #d4edda; padding: 10px; border-radius: 5px; margin-top: 10px; border-left: 4px solid #28a745;">
                             <strong>Smart Contract:</strong> All business rules passed ✓
                         </div>

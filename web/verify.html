@@ -273,7 +273,7 @@
             } else if (data.reason === 'revoked') {
                 reason = 'This license has been revoked.';
             } else {
-                reason = 'License is invalid.';
+                reason = data.message || 'License is invalid.';
             }
 
             document.getElementById('content').innerHTML = `

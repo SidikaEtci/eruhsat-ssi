@@ -55,6 +55,48 @@ def wallet(uid: str):
     return Wallet.enroll(uid)
 
 
+def add_record(chain, license_id, ipfs_cid, document_hash, status="ACTIVE") -> dict:
+    """Yeni kayıt (ihraç ya da durum değişikliği); TPCH'de belediye görevlisinin cüzdanıyla imzalanır."""
+    args = (wallet(TPCH_ISSUER_UID),) if is_tpch(chain) else ()
+    return chain.add_license_record(license_id, ipfs_cid, document_hash, *args, status=status)
+
+
+def latest_record(license_id: str, chain=None) -> dict | None:
+    """Ruhsatın defterdeki son kaydı: {"ipfs_cid", "document_hash", "status"}; kayıt yoksa None."""
+    chain = chain or get_chain()
+    idx = chain.find(license_id)
+    if idx is None:
+        return None
+    if is_tpch(chain):  # sözleşme her yazmada açılımları doğrular
+        d = chain._meta(idx)
+    else:
+        try:
+            from . import chain as file_chain, tch
+        except ImportError:
+            import chain as file_chain
+            import tch
+        b = chain.blocks[idx]
+        if not tch.verify(file_chain.PK, file_chain.msg(b), *file_chain._hrs(b)):
+            raise RuntimeError(f"Blok {idx}: hash uyuşmuyor")
+        d = b["data"]
+    return {k: d[k] for k in ("ipfs_cid", "document_hash", "status")}
+
+
+def grant_owner(license_id: str, uid: str) -> bool:
+    """Belediye sahiplik belgesini imzalar, AA SAHIP_<ruhsatNo> özniteliğini verir (uid = cüzdan adresi).
+    Dosya defterinde öznitelik yoktur: False döner."""
+    if backend_name() != "tpch":
+        return False
+    try:
+        from . import chain_tpch, kaynak
+    except ImportError:
+        import chain_tpch
+        import kaynak
+    chain_tpch._aa("/owner", kaynak.owner_cert(license_id, uid))
+    chain_tpch.Wallet.enroll(uid, refresh=True)
+    return True
+
+
 def tpch_users(policy: str = DEFAULT_POLICY) -> list:
     """Arayüz için: kullanıcılar, öznitelikleri ve politikayı sağlayıp sağlamadıkları."""
     tree = abe.parse(policy)

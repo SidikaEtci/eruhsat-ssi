@@ -1,314 +1,250 @@
-"""
-Digital Wallet service for e-Ruhsat SSI platform.
+"""Ruhsat sahibinin dijital kimlik cüzdanı.
 
-Architecture
-────────────
-- Holder identity  = holder id (Ethereum/MetaMask address or DID)
-- Holder DID       = provided DID or derived local DID
-- VC issuance      = municipality signs with Ed25519 (existing flow)
-- VP presentation  = one-time backend-minted presentation token
-- Verification     = challenge + token + holder id checks on backend
-"""
-import json
+Cüzdan bir Ethereum adresidir; gizli anahtar sahibin MetaMask'ında kalır, sunucu görmez.
+  Açma:     sunucu tek kullanımlık mesaj üretir (EIP-4361), sahip MetaMask'ta imzalar → 1 saatlik oturum
+  Kabul:    belediyenin gönderdiği imzalı ruhsat (VC) sahibin onayıyla cüzdana eklenir
+  Gösterme: sahip bu gösterime özel mesajı imzalar → 5 dakikalık, tek kullanımlık kod
+  Kontrol:  sahibin imzası + belediyenin imzası + sahiplik + defterdeki son kayıt
+Ruhsatın kopyası prototipte sunucudaki cüzdan dosyasında durur (utils/wallet_storage.py)."""
+import secrets
+import threading
+import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+from eth_account import Account
+from eth_account.messages import encode_defunct
+from eth_utils import is_address, is_checksum_address, to_checksum_address
 
 import config
-from utils.wallet_storage import (
-    accept_pending_offer,
-    add_pending_offer,
-    consume_challenge,
-    get_credential,
-    get_credentials,
-    get_pending_offers,
-    get_wallet,
-    save_wallet,
-    store_challenge,
-)
+from utils import wallet_storage as storage
+from utils.verifiable_credentials import VerifiableCredentialManager, holder_did
+
+CHALLENGE_TTL = CODE_TTL = 300
+SESSION_TTL = 3600
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # karışan I, O, 0, 1 yok
+
+STATUS_MESSAGES = {
+    "SUSPENDED": "Bu ruhsat askıya alındı.",
+    "CLOSED": "Bu ruhsat kapandı.",
+}
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
-def _normalize(holder_id: str) -> str:
-    """Normalize holder identifier for lookup/storage."""
-    return holder_id.strip().lower()
-
-
-def _holder_did(holder_id: str) -> str:
-    normalized = _normalize(holder_id)
-    if normalized.startswith("did:"):
-        return normalized
-    encoded = normalized.replace(":", "-")
-    return f"did:key:{encoded}"
+def normalize_address(address: str) -> str:
+    """0x… adresini doğrular (karışık harfliyse checksum'ıyla birlikte) ve küçük harfe çevirir."""
+    address = (address or "").strip()
+    mixed = address[2:] not in (address[2:].lower(), address[2:].upper())
+    if not address.lower().startswith("0x") or not is_address(address) or (mixed and not is_checksum_address(address)):
+        raise ValueError("Geçerli bir cüzdan adresi gerekli (MetaMask'taki 0x… adresi)")
+    return address.lower()
 
 
-# ── Wallet Service ────────────────────────────────────────────────────────────
+def _signed_by(message: str, signature: str, address: str) -> bool:
+    try:
+        return Account.recover_message(encode_defunct(text=message), signature=signature).lower() == address
+    except Exception:  # bozuk imza biçimi
+        return False
+
+
+class _Expiring:
+    """Bellekte, süreli kayıtlar (sorgular, oturumlar, gösterim kodları). Sunucu kapanınca silinir."""
+
+    def __init__(self, ttl: int):
+        self.ttl, self._items, self._lock = ttl, {}, threading.Lock()
+
+    def put(self, key: str, value: dict) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._items = {k: v for k, v in self._items.items() if v[0] > now}
+            self._items[key] = (now + self.ttl, value)
+
+    def get(self, key: str) -> dict | None:
+        with self._lock:
+            until, value = self._items.get(key, (0, None))
+            return value if until > time.monotonic() else None
+
+    def pop(self, key: str) -> dict | None:
+        with self._lock:
+            until, value = self._items.pop(key, (0, None))
+            return value if until > time.monotonic() else None
+
 
 class WalletService:
-    """Manages citizen wallets for the e-Ruhsat platform."""
+    def __init__(self):
+        self.logins = _Expiring(CHALLENGE_TTL)
+        self.sessions = _Expiring(SESSION_TTL)
+        self.requests = _Expiring(CHALLENGE_TTL)
+        self.codes = _Expiring(CODE_TTL)
 
-    # ── Register / Lookup ─────────────────────────────────────────────────────
+    # ── Açma: MetaMask imzasıyla oturum ──────────────────────────────────────
+    def login_challenge(self, address: str, domain: str) -> dict:
+        """İmzalanacak giriş mesajı (EIP-4361): MetaMask alan adı uyuşmazsa kullanıcıyı uyarır."""
+        holder = normalize_address(address)
+        if domain not in config.WALLET_DOMAINS:
+            raise ValueError(f"Bu adresten cüzdan açılamaz: {domain} (WALLET_DOMAINS ayarına ekleyin)")
+        nonce = secrets.token_hex(16)
+        now = datetime.now(timezone.utc)
+        iso = lambda t: t.isoformat(timespec="seconds").replace("+00:00", "Z")  # noqa: E731
+        message = (f"{domain} wants you to sign in with your Ethereum account:\n"
+                   f"{to_checksum_address(holder)}\n\n"
+                   "E-Ruhsat cuzdanini ac. Bu imza ucretsizdir, para transferi yapmaz.\n\n"
+                   f"URI: http://{domain}/wallet\nVersion: 1\nChain ID: 1\nNonce: {nonce}\n"
+                   f"Issued At: {iso(now)}\nExpiration Time: {iso(now + timedelta(seconds=CHALLENGE_TTL))}")
+        self.logins.put(nonce, {"holder": holder, "message": message})
+        return {"nonce": nonce, "message": message}
 
-    def register_wallet(self, holder_id: str, display_name: str = "") -> dict:
-        """
-        Register a holder wallet on the backend.
-        Holder id is typically the citizen's Ethereum address or a DID.
-        """
-        hid = _normalize(holder_id)
-        existing = get_wallet(hid)
-        if existing:
-            return {
-                "holder_id": hid,
-                "did": existing["did"],
-                "display_name": existing.get("display_name", ""),
-                "created_at": existing["created_at"],
-                "already_existed": True,
-            }
-
-        wallet_data = {
-            "holder_id": hid,
-            "did": _holder_did(hid),
-            "display_name": display_name or f"Holder {hid[:10]}…",
-            "credentials": [],
-            "pending_offers": [],
-            "created_at": datetime.now().isoformat() + "Z",
-        }
-        save_wallet(hid, wallet_data)
-        print(f"   [Wallet] Registered: {hid} → {_holder_did(hid)}")
-
-        return {
-            "holder_id": hid,
-            "did": _holder_did(hid),
-            "display_name": wallet_data["display_name"],
-            "created_at": wallet_data["created_at"],
-            "already_existed": False,
-        }
-
-    def get_wallet_summary(self, holder_id: str) -> dict | None:
-        wallet = get_wallet(_normalize(holder_id))
-        if not wallet:
-            return None
-        return {
-            "holder_id": wallet["holder_id"],
-            "did": wallet["did"],
-            "display_name": wallet.get("display_name", ""),
-            "created_at": wallet["created_at"],
-            "credential_count": len(wallet.get("credentials", [])),
-            "pending_offer_count": len(wallet.get("pending_offers", [])),
-        }
-
-    # ── Credential Offer (Issuer → Wallet) ────────────────────────────────────
-
-    def offer_credential(self, holder_id: str, credential: dict) -> dict:
-        """
-        Municipality sends a VC offer to the citizen's wallet.
-        The citizen must explicitly accept before the VC is stored.
-        """
-        hid = _normalize(holder_id)
-        offer_id = str(uuid.uuid4())
-        license_id = credential.get("credentialSubject", {}).get("licenseId", "unknown")
-
-        offer = {
-            "offer_id": offer_id,
-            "license_id": license_id,
-            "credential": credential,
-            "issuer_name": credential.get("issuer", {}).get("name", "Unknown Authority"),
-            "offered_at": datetime.now().isoformat() + "Z",
-        }
-
-        if not add_pending_offer(hid, offer):
-            # Wallet not registered yet — auto-register
-            self.register_wallet(hid)
-            add_pending_offer(hid, offer)
-
-        print(f"   [Wallet] Offer sent to {hid}: license={license_id}")
-        return {"offer_id": offer_id, "license_id": license_id}
-
-    def list_offers(self, holder_id: str) -> list:
-        offers = get_pending_offers(_normalize(holder_id))
-        return [
-            {
-                "offer_id": o["offer_id"],
-                "license_id": o["license_id"],
-                "issuer_name": o.get("issuer_name", "Unknown"),
-                "offered_at": o["offered_at"],
-            }
-            for o in offers
-        ]
-
-    def accept_offer(self, holder_id: str, offer_id: str) -> dict:
-        """Citizen accepts an offer → VC moved from pending to accepted credentials."""
-        result = accept_pending_offer(_normalize(holder_id), offer_id)
-        if not result:
-            raise ValueError(f"Offer {offer_id} not found or already accepted.")
-        print(f"   [Wallet] Offer {offer_id} accepted by {_normalize(holder_id)[:10]}…")
-        return {"accepted": True, "license_id": result["license_id"]}
-
-    # ── Challenge Generation (step 1 of VP flow) ──────────────────────────────
-
-    def create_challenge(self, holder_id: str, license_id: str) -> dict:
-        """
-        Generate a one-time presentation challenge.
-        Returns a short-lived presentation token shown to the inspector.
-        """
-        hid = _normalize(holder_id)
-        credential = get_credential(hid, license_id)
-        if not credential:
-            raise ValueError(f"Credential {license_id} not found in wallet {hid}")
-
-        challenge_id = str(uuid.uuid4())
-        presentation_token = str(uuid.uuid4())
-        expires_at = (datetime.now() + timedelta(minutes=5)).isoformat() + "Z"
-
-        store_challenge(challenge_id, {
-            "holder_id": hid,
-            "license_id": license_id,
-            "presentation_token": presentation_token,
-            "expires_at": expires_at,
-        })
-
-        print(f"   [Wallet] Challenge created for {license_id}, id={challenge_id[:8]}…")
-        return {
-            "challenge_id": challenge_id,
-            "presentation_token": presentation_token,
-            "expires_at": expires_at,
-        }
-
-    # ── Verify Presentation (step 2) ──────────────────────────────────────────
-
-    def verify_presentation(
-        self,
-        challenge_id: str,
-        holder_id: str,
-        presentation_token: str,
-    ) -> dict:
-        """
-        Verify a Verifiable Presentation.
-
-        Checks:
-          1. Challenge exists and has not been used before (anti-replay)
-          2. Challenge has not expired
-          3. Holder id matches original challenge binding
-          4. Presentation token matches one-time challenge token
-          4. Embedded VC issuer signature is valid (Ed25519)
-          5. VC has not expired
-        """
-        # 1. Consume challenge (one-time use)
-        challenge = consume_challenge(challenge_id)
+    def login(self, nonce: str, signature: str) -> dict:
+        challenge = self.logins.pop(nonce)
         if not challenge:
-            return {
-                "valid": False,
-                "reason": "challenge_invalid",
-                "message": "This presentation code has already been used or does not exist.",
-            }
+            raise PermissionError("Giriş isteğinin süresi doldu, yeniden deneyin")
+        holder = challenge["holder"]
+        if not _signed_by(challenge["message"], signature, holder):
+            raise PermissionError("İmza bu cüzdana ait değil")
+        wallet = storage.ensure_wallet(holder)
+        for lid, state in wallet.get("owner_rights", {}).items():
+            if state == "pending":  # kabul sırasında öznitelik otoritesi kapalıydı
+                self._grant_owner(holder, lid)
+        token = secrets.token_urlsafe(32)
+        self.sessions.put(token, {"holder": holder})
+        return {"token": token, "holder_id": holder}
 
-        # 2. Expiry check
-        expires_at = datetime.fromisoformat(
-            challenge["expires_at"].replace("Z", "+00:00")
-        )
-        if datetime.now(expires_at.tzinfo) > expires_at:
-            return {
-                "valid": False,
-                "reason": "challenge_expired",
-                "message": "This presentation code has expired. Please generate a new one.",
-            }
+    def session_holder(self, token: str) -> str:
+        session = self.sessions.get(token or "")
+        if not session:
+            raise PermissionError("Cüzdan oturumu yok ya da süresi doldu, MetaMask ile yeniden açın")
+        return session["holder"]
 
-        # 3. Holder id must match the one challenge was created for
-        hid = _normalize(holder_id)
-        if hid != challenge.get("holder_id"):
-            return {
-                "valid": False,
-                "reason": "holder_mismatch",
-                "message": "Presentation holder does not match challenge holder.",
-            }
+    def logout(self, token: str) -> None:
+        self.sessions.pop(token)
 
-        # 4. One-time presentation token check
-        if presentation_token != challenge.get("presentation_token"):
-            return {
-                "valid": False,
-                "reason": "token_invalid",
-                "message": "Presentation token is invalid.",
-            }
+    # ── Belediye → cüzdan ────────────────────────────────────────────────────
+    def offer_credential(self, holder_id: str, credential: dict, update: bool = False) -> str:
+        """İmzalı ruhsatı teklif olarak gönderir; sahip kabul edince cüzdana girer."""
+        offer_id = str(uuid.uuid4())
+        storage.put_offer(normalize_address(holder_id), {
+            "offer_id": offer_id,
+            "license_id": storage.license_id_of(credential),
+            "credential": credential,
+            "issuer_name": credential["issuer"]["name"],
+            "update": update,
+            "offered_at": storage.now_iso(),
+        })
+        return offer_id
 
-        # 5 & 6. Verify the embedded VC (issuer signature + expiry)
-        credential = get_credential(hid, challenge["license_id"])
-        if not credential:
-            return {
-                "valid": False,
-                "reason": "credential_not_found",
-                "message": "Credential not found in wallet.",
-            }
+    def forget_license(self, holder_id: str, license_id: str) -> None:
+        storage.remove_license(normalize_address(holder_id), license_id)
 
-        vc_result = self._verify_vc(credential)
-        if not vc_result["valid"]:
-            return vc_result
+    # ── Sahibin işlemleri (holder her zaman oturumdan gelir) ─────────────────
+    def overview(self, holder: str) -> dict:
+        wallet = storage.ensure_wallet(holder)
+        rights = wallet.get("owner_rights", {})
+        credentials = []
+        for c in wallet.get("credentials", []):
+            check = self.check_credential(c, holder)
+            lid = storage.license_id_of(c)
+            credentials.append({**self._view(c), "stored_at": c.get("stored_at"),
+                                "valid": check["valid"], "reason": check.get("reason"),
+                                "message": check.get("message"), "owner_right": rights.get(lid)})
+        offers = [{**self._view(o["credential"]), "offer_id": o["offer_id"],
+                   "offered_at": o["offered_at"], "update": o.get("update", False)}
+                  for o in wallet.get("pending_offers", [])]
+        return {"holder_id": holder, "credentials": credentials, "offers": offers}
 
-        subject = credential.get("credentialSubject", {})
-        return {
-            "valid": True,
-            "message": "License verified successfully via digital wallet.",
-            "holder_id": hid,
-            "holder_did": _holder_did(hid),
-            "license": {
-                "license_id": subject.get("licenseId"),
-                "license_type": subject.get("licenseType"),
-                "business_name": subject.get("businessName"),
-                "city": subject.get("city"),
-                "region": subject.get("region"),
-                "valid_from": subject.get("validFrom"),
-                "valid_until": subject.get("validUntil"),
-                "authority": credential.get("issuer", {}).get("name"),
-            },
-        }
+    def accept_offer(self, holder: str, offer_id: str) -> dict:
+        lid = storage.accept_offer(holder, offer_id)
+        if lid is None:
+            raise KeyError("Teklif bulunamadı ya da daha önce kabul edildi")
+        return {"license_id": lid, "owner_right": self._grant_owner(holder, lid)}
 
-    def _verify_vc(self, vc: dict) -> dict:
-        """Re-verify the municipality's Ed25519 signature on an embedded VC."""
-        from utils.crypto import CryptoManager
-
+    def _grant_owner(self, holder: str, license_id: str) -> str:
+        """Kabul eden sahibe SAHIP_<ruhsatNo> özniteliği (redaction hakkı). Hata kabulü bozmaz."""
+        from redactable import backend
         try:
-            proof = vc.get("proof")
-            if not proof:
-                return {"valid": False, "reason": "no_vc_proof",
-                        "message": "VC has no proof block."}
-
-            _, public_key = CryptoManager.generate_keypair(seed=config.ISSUER_SEED)
-
-            # stored_at cüzdana kabulde eklenir, imzalı içeriğe dahil değil
-            vc_copy = {k: v for k, v in vc.items() if k not in ("proof", "stored_at")}
-            canonical = json.dumps(vc_copy, sort_keys=True, ensure_ascii=False)
-
-            if not CryptoManager.verify_signature(canonical, proof["proofValue"], public_key):
-                return {"valid": False, "reason": "invalid_issuer_signature",
-                        "message": "Municipality signature on the VC is invalid."}
-
-            exp = vc.get("expirationDate")
-            if exp:
-                exp_dt = datetime.fromisoformat(exp.replace("Z", ""))
-                if datetime.now() > exp_dt:
-                    return {"valid": False, "reason": "vc_expired",
-                            "message": "The credential has expired."}
-
-            return {"valid": True}
-
+            state = "granted" if backend.grant_owner(license_id, holder) else "unavailable"
         except Exception as exc:
-            return {"valid": False, "reason": "vc_verify_error", "message": str(exc)}
+            print(f"   [Wallet] {license_id}: sahip özniteliği verilemedi, sonraki girişte denenecek: {exc}")
+            state = "pending"
+        storage.set_owner_right(holder, license_id, state)
+        return state
 
-    # ── Credential list ───────────────────────────────────────────────────────
+    # ── Gösterme ─────────────────────────────────────────────────────────────
+    def request_presentation(self, holder: str, license_id: str) -> dict:
+        credential = storage.get_credential(holder, license_id)
+        if not credential:
+            raise KeyError("Bu ruhsat cüzdanınızda yok")
+        check = self.check_credential(credential, holder)
+        if not check["valid"]:
+            raise ValueError(check["message"])
+        nonce = secrets.token_hex(16)
+        message = ("E-Ruhsat: ruhsatımı görevliye gösteriyorum.\n\n"
+                   f"Ruhsat: {license_id}\nBelge özeti: {credential['credentialSubject']['documentHash']}\n"
+                   f"Cüzdan: {to_checksum_address(holder)}\nTek kullanımlık sayı: {nonce}\n\n"
+                   "Bu imza ücretsizdir, para transferi yapmaz.")
+        self.requests.put(nonce, {"holder": holder, "license_id": license_id, "message": message})
+        return {"nonce": nonce, "message": message}
 
-    def list_credentials(self, holder_id: str) -> list:
-        creds = get_credentials(_normalize(holder_id))
-        result = []
-        for cred in creds:
-            s = cred.get("credentialSubject", {})
-            result.append({
-                "license_id": s.get("licenseId"),
-                "license_type": s.get("licenseType"),
-                "business_name": s.get("businessName"),
-                "city": s.get("city"),
-                "region": s.get("region"),
-                "valid_from": s.get("validFrom"),
-                "valid_until": s.get("validUntil"),
-                "authority": cred.get("issuer", {}).get("name"),
-                "stored_at": cred.get("stored_at"),
-            })
-        return result
+    def create_presentation(self, holder: str, nonce: str, signature: str) -> dict:
+        request = self.requests.pop(nonce)
+        if not request or request["holder"] != holder:
+            raise PermissionError("Gösterim isteğinin süresi doldu, yeniden deneyin")
+        if not _signed_by(request["message"], signature, holder):
+            raise PermissionError("İmza bu cüzdana ait değil")
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(10))
+        self.codes.put(code, {**request, "signature": signature})
+        return {"code": f"{code[:5]}-{code[5:]}", "expires_in": CODE_TTL}
+
+    # ── Kontrol (zabıta) ─────────────────────────────────────────────────────
+    def verify_presentation(self, code: str) -> dict:
+        presentation = self.codes.pop("".join(ch for ch in code.upper() if ch.isalnum()))
+        if not presentation:
+            return self._invalid("code_invalid", "Kod yanlış, süresi dolmuş ya da daha önce kullanılmış.")
+        holder = presentation["holder"]
+        if not _signed_by(presentation["message"], presentation["signature"], holder):
+            return self._invalid("holder_signature", "Sahibin imzası geçersiz.")
+        credential = storage.get_credential(holder, presentation["license_id"])
+        if not credential:
+            return self._invalid("not_in_wallet", "Ruhsat sahibinin cüzdanında yok.")
+        check = self.check_credential(credential, holder)
+        if not check["valid"]:
+            return check
+        return {"valid": True, "message": "Ruhsat geçerli.", "holder_id": holder,
+                "license": self._view(credential)}
+
+    def check_credential(self, credential: dict, holder: str) -> dict:
+        """Belediyenin imzası, süre, sahiplik ve defterdeki son kayıt. Deftere ulaşılamazsa geçerli sayılmaz."""
+        from redactable import backend
+
+        ok, detail = VerifiableCredentialManager().verify_credential(credential)
+        if not ok:
+            if detail == "Credential expired":
+                return self._invalid("expired", "Ruhsatın süresi doldu.")
+            return self._invalid("issuer_signature", "Belediyenin imzası geçersiz.")
+        subject = credential["credentialSubject"]
+        if subject.get("id") != holder_did(holder):
+            return self._invalid("holder_mismatch", "Ruhsat bu cüzdan için verilmemiş.")
+        try:
+            latest = backend.latest_record(subject["licenseId"])
+        except Exception as exc:
+            print(f"   [Wallet] Defter okunamadı: {exc}")
+            return self._invalid("ledger_unavailable", "Zincirdeki kayda ulaşılamadı, ruhsat kontrol edilemedi.")
+        if latest is None:
+            return self._invalid("not_on_ledger", "Ruhsatın zincirde kaydı yok.")
+        if not subject.get("documentHash") or latest["document_hash"] != subject["documentHash"]:
+            return self._invalid("superseded", "Bu ruhsat güncellendi, eski kopya geçersiz.")
+        if latest["status"] != "ACTIVE":
+            return self._invalid(latest["status"].lower(),
+                                 STATUS_MESSAGES.get(latest["status"], f"Ruhsatın durumu: {latest['status']}"))
+        return {"valid": True}
+
+    @staticmethod
+    def _invalid(reason: str, message: str) -> dict:
+        return {"valid": False, "reason": reason, "message": message}
+
+    @staticmethod
+    def _view(credential: dict) -> dict:
+        s = credential.get("credentialSubject", {})
+        return {"license_id": s.get("licenseId"), "license_type": s.get("licenseType"),
+                "business_name": s.get("businessName"), "address": s.get("address"),
+                "city": s.get("city"), "region": s.get("region"),
+                "valid_from": s.get("validFrom"), "valid_until": s.get("validUntil"),
+                "authority": credential.get("issuer", {}).get("name")}

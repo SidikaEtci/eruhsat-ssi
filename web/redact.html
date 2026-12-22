@@ -75,7 +75,7 @@
 
         /* Form */
         label.lbl { display: block; font-weight: 600; margin-bottom: 6px; color: #4a5568; }
-        select, textarea, input[type=file] {
+        select, textarea, input[type=file], input[type=text] {
             width: 100%; padding: 11px; border: 2px solid #e2e8f0; border-radius: 8px;
             font-size: 1em; font-family: inherit; background: white;
         }
@@ -310,6 +310,16 @@
                 </div>
                 <div class="hint">Kurumlar gerekçesiz (5 karakterden kısa) talepleri reddeder.</div>
             </div>
+            <div class="field" id="correctionFields">
+                <label class="lbl">Ruhsatta değişen bilgiler</label>
+                <div class="hint">Yalnızca yanlış olanı değiştirin. Sahibinin cüzdanına bu bilgilerle yeniden imzalanmış ruhsat gider, eski kopya geçersiz olur.</div>
+                <label for="fixAddress" class="hint" style="display:block;margin-top:10px">Adres</label>
+                <input type="text" id="fixAddress" data-field="address">
+                <label for="fixBusiness" class="hint" style="display:block;margin-top:10px">İşletme adı</label>
+                <input type="text" id="fixBusiness" data-field="business_name">
+                <label for="fixOwner" class="hint" style="display:block;margin-top:10px">İşletme sahibi</label>
+                <input type="text" id="fixOwner" data-field="owner_name">
+            </div>
             <button type="submit" class="btn" id="submitBtn">Kurumlara onaya gönder ve düzelt</button>
         </form>
 
@@ -333,6 +343,21 @@
         </div>
     </div>
 
+    <!-- Durum: redaction değil -->
+    <div class="card">
+        <h2>Askıya alma ve kapanış</h2>
+        <p class="lead">Bu bir düzeltme değildir: eski kayda dokunulmaz, zincire yeni bir durum kaydı eklenir. Adım 1'de seçili ruhsat için yapılır.</p>
+        <div class="field">
+            <select id="statusSelect" aria-label="Yeni durum">
+                <option value="SUSPENDED">Askıya al</option>
+                <option value="ACTIVE">Yeniden aç</option>
+                <option value="CLOSED">Kapandı (geri alınamaz)</option>
+            </select>
+        </div>
+        <button class="btn" id="statusBtn" type="button">Durumu kaydet</button>
+        <div id="statusResult" style="margin-top:12px"></div>
+    </div>
+
     <!-- Sonuç -->
     <div class="card" id="resultCard" style="display:none">
         <h2>Sonuç</h2>
@@ -347,6 +372,7 @@ let selected = new Set([1, 2, 3, 4, 5]);
 let current = null;        // seçili ruhsatın /api/redactable/{id} yanıtı
 let tpch = null;           // /api/tpch/users yanıtı (TPCH defteri değilse enabled=false)
 let selectedUid = null;
+const DURUM = { ACTIVE: 'Açık', SUSPENDED: 'Askıda', CLOSED: 'Kapandı' };
 
 const token = localStorage.getItem('auth_token');
 const user = JSON.parse(localStorage.getItem('user') || 'null');
@@ -388,6 +414,7 @@ function renderAuth() {
         : `Düzeltme talebi göndermek için <a href="${loginUrl}">yönetici (admin) olarak giriş yapın</a>. Sayfayı incelemek için girişe gerek yoktur.`;
     alertBox.innerHTML = `<div class="alert alert-warn">${msg}</div>`;
     document.getElementById('submitBtn').disabled = true;
+    document.getElementById('statusBtn').disabled = true;
 }
 
 // ── Kurumlar ─────────────────────────────────────────────────────────
@@ -503,6 +530,7 @@ async function loadCurrent(licenseId) {
     if (!res.ok) { box.innerHTML = `<div class="alert alert-err">${esc(data.detail)}</div>`; return; }
     current = data;
     const L = data.license, B = data.block;
+    document.querySelectorAll('#correctionFields input').forEach(el => { el.value = L[el.dataset.field] || ''; });
     const T = B.tpch;
     const history = B.redactions.length
         ? `<table><tr><th>Zaman</th><th>Gerekçe</th>${T ? '<th>Düzelten</th>' : ''}<th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
@@ -526,6 +554,7 @@ async function loadCurrent(licenseId) {
         <h4>Zincirdeki kayıt (#${B.block_number}, ${ledger})</h4>
         <div class="kv">
             <div class="k">${T ? 'Kayıt kimliği (bağ)' : 'Blok hash\'i'}</div><div>${fullValue(B.hash)} <div class="hint">${T ? 'sha256(h1 ‖ h2 ‖ geçici açık anahtar ‖ şifreli anahtar)' : data.hash_bits + ' bitlik chameleon hash'}</div></div>${tpchRows}
+            <div class="k">Durum</div><div>${esc(DURUM[B.data.status] || B.data.status)}</div>
             <div class="k">Belge adresi (IPFS CID)</div><div>${fullValue(B.data.ipfs_cid)}</div>
             <div class="k">Belge özeti (SHA-256)</div><div>${fullValue(B.data.document_hash)}</div>
             <div class="k">Zincir bütünlüğü</div><div><span class="tag ${data.chain.valid ? 'tag-ok' : 'tag-bad'}">${data.chain.valid ? '✓ Geçerli' : '✗ ' + esc(data.chain.message)}</span> <span class="hint">(${data.chain.length} kayıt zincir dışında bağımsız doğrulandı)</span></div>
@@ -564,6 +593,12 @@ async function submitRedaction(e) {
     form.append('pdf_file', file);
     if (useTpch) form.append('uid', selectedUid);
     form.append('reason_type', document.getElementById('reasonType').value);
+    if (document.getElementById('reasonType').value === 'YANLIS_KAYIT') {
+        document.querySelectorAll('#correctionFields input').forEach(el => {
+            const v = el.value.trim();
+            if (v && v !== (current.license[el.dataset.field] || '')) form.append(el.dataset.field, v);
+        });
+    }
 
     const btn = document.getElementById('submitBtn');
     btn.disabled = true;
@@ -618,6 +653,37 @@ function show(html) {
     document.getElementById('resultCard').style.display = 'block';
 }
 
+const WALLET_RESULT = {
+    sent: 'Düzeltilmiş ruhsat yeniden imzalandı ve sahibinin cüzdanına gönderildi. Eski kopya artık geçersiz.',
+    removed: 'Ruhsatın cüzdandaki kopyası ve kişisel bilgiler silindi.',
+};
+
+async function submitStatus() {
+    if (!isAdmin) return;
+    const out = document.getElementById('statusResult');
+    const say = (cls, msg) => { out.innerHTML = `<div class="alert ${cls}">${esc(msg)}</div>`; };
+    if (!current) { say('alert-err', "Önce Adım 1'de bir ruhsat seçin."); return; }
+    const btn = document.getElementById('statusBtn');
+    const lid = current.license.license_id || current.block.data.license_id;
+    const form = new FormData();
+    form.append('license_id', lid);
+    form.append('status', document.getElementById('statusSelect').value);
+    form.append('token', token);
+    btn.disabled = true;
+    say('alert-info', 'Zincire yazılıyor…');
+    try {
+        const res = await fetch('/api/license/status', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Durum kaydedilemedi');
+        say('alert-info', `${lid}: ${DURUM[data.previous]} → ${DURUM[data.status]}. Sahibinin cüzdanında yeni durum görünür.`);
+        await loadLicenses(lid);
+    } catch (e) {
+        say('alert-err', e.message);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
 function renderSuccess(r, before, ids) {
     const approvedNames = r.approved_by.map(authName);
     const hashSame = r.hash === before.hash;
@@ -635,6 +701,7 @@ function renderSuccess(r, before, ids) {
             <li><span class="ic">✅</span><div><strong>${r.approved_by.length} kısmi pay birleştirildi.</strong><div class="hint">Her payın doğruluğu sıfır bilgi kanıtıyla kontrol edildi; birleşen paylardan yeni rastgelelik değeri (r′) hesaplandı. Gizli anahtar hiçbir yerde yeniden oluşturulmadı.</div></div></li>
             <li><span class="ic">${r.chain_valid ? '✅' : '❌'}</span><div><strong>Zincir güncellendi ve yeniden doğrulandı:</strong> ${r.chain_valid ? 'bütünlük geçerli.' : esc(r.chain_message)}${r.besu ? `<div class="hint">Besu işlemi <span class="mono">${esc(short(r.besu.tx, 10, 6))}</span> (blok ${r.besu.block}, ${r.besu.gas_used.toLocaleString('tr-TR')} gas, kayıt sürümü ${r.besu.version}). Sözleşme yeni değerleri kendisi doğruladı.</div>` : ''}</div></li>
             <li><span class="ic">${r.old_cid_removed ? '✅' : '⚠️'}</span><div><strong>${r.old_cid_removed ? 'Eski (hatalı) belge IPFS\'ten silindi.' : 'Eski belge IPFS\'ten silinmedi.'}</strong><div class="hint">${r.old_cid_removed ? 'Pin kaldırıldı ve çöp toplama çalıştırıldı; bu düğümde eski belgeye artık erişilemez.' : (r.old_cid ? 'Eski CID başka bir kayıt tarafından kullanılıyor olabilir.' : 'Bu ruhsatın daha önce belgesi yoktu.')}</div></div></li>
+            ${WALLET_RESULT[r.wallet] ? `<li><span class="ic">✅</span><div><strong>${WALLET_RESULT[r.wallet]}</strong></div></li>` : ''}
         </ul>
 
         <h4>Önce / sonra</h4>
@@ -697,6 +764,10 @@ function renderError(msg, relogin) {
 // ── Başlat ───────────────────────────────────────────────────────────
 document.getElementById('licenseSelect').addEventListener('change', e => loadCurrent(e.target.value));
 document.getElementById('redactForm').addEventListener('submit', submitRedaction);
+document.getElementById('statusBtn').addEventListener('click', submitStatus);
+document.getElementById('reasonType').addEventListener('change', e => {
+    document.getElementById('correctionFields').style.display = e.target.value === 'YANLIS_KAYIT' ? '' : 'none';
+});
 document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
     document.getElementById('reason').value = c.dataset.reason;
 }));

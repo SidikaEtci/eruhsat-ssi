@@ -155,8 +155,8 @@ class RedactableChain:
                 return k
         return None
 
-    def add_license_record(self, license_id, ipfs_cid, document_hash):
-        return self.add_block(canonical(license_id, ipfs_cid, document_hash))
+    def add_license_record(self, license_id, ipfs_cid, document_hash, status="ACTIVE"):
+        return self.add_block(canonical(license_id, ipfs_cid, document_hash, status))
 
     def redact_license_record(self, license_id, new_cid, new_doc_hash, reason,
                               authority_ids=(1, 2, 3, 4, 5)):

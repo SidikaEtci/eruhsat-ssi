@@ -133,7 +133,8 @@ class LicenseContract:
     def _license_exists(self, license_id: str) -> bool:
         return license_id in self.state
 
-    def _validate_issue_rules(self, license_data: dict, issuer_did: str) -> Optional[dict]:
+    def _validate_issue_rules(self, license_data: dict, issuer_did: str,
+                              check_duplicate: bool = True) -> Optional[dict]:
         if not self._is_authorized_issuer(issuer_did):
             return {
                 "success": False,
@@ -149,7 +150,7 @@ class LicenseContract:
                 "message": "License number is required",
             }
 
-        if self._license_exists(license_id):
+        if check_duplicate and self._license_exists(license_id):
             return {
                 "success": False,
                 "error": "DUPLICATE_LICENSE",
@@ -228,15 +229,7 @@ class LicenseContract:
         contract_payload = self._to_contract_payload(license_data)
         state_hash = self._calculate_merkle_root(contract_payload)
 
-        sensitive_subject_data = {
-            "holderName": contract_payload["holder_name"],
-            "businessName": contract_payload["business_name"],
-            "address": contract_payload["address"],
-            "licenseType": contract_payload["license_type"],
-            "citizenId": license_data.get("citizen_id", ""),
-            "region": license_data.get("region", ""),
-        }
-        encrypted_package = self._hybrid_encrypt(json.dumps(sensitive_subject_data))
+        encrypted_package = self._encrypt_subject(license_data)
 
         ledger = self._load_json(self.ledger_path)
         credentials = self._load_json(self.credentials_path)
@@ -283,6 +276,44 @@ class LicenseContract:
             "state_hash": state_hash,
             "encryption_applied": "RSA-2048/AES-GCM-256",
         }
+
+    # Zincir dışı kopyalar: redaction ve durum değişikliği sonrası güncellenir
+    PERSONAL_FIELDS = ("owner_name", "business_name", "address", "citizen_id", "holder_id")
+
+    def update_license(self, license_id: str, fields: dict, forget: bool = False) -> None:
+        """Düzeltilen alanları yazar; forget=True ise kişisel alanları ve şifreli paketi siler."""
+        if license_id not in self.state:
+            return
+        record = self.state[license_id]
+        record.update(fields)
+        ledger = self._load_json(self.ledger_path)
+        credentials = self._load_json(self.credentials_path)
+        if forget:
+            for key in self.PERSONAL_FIELDS:
+                record.pop(key, None)
+            credentials.pop(license_id, None)
+        elif license_id in credentials:
+            credentials[license_id]["credentialSubject"]["encryptedData"] = self._encrypt_subject(record)
+            credentials[license_id]["issuanceDate"] = record["issue_date"]
+        record["state_hash"] = self._calculate_merkle_root(self._to_contract_payload(record))
+        if license_id in ledger:
+            ledger[license_id]["state_hash"] = record["state_hash"]
+            previous = "0" * 64
+            for entry in ledger.values():  # eski özet sonraki kayıtta da kalmasın
+                entry["previous_hash"], previous = previous, entry["state_hash"]
+        self._save_json(self.ledger_path, ledger)
+        self._save_json(self.credentials_path, credentials)
+        self._save_state()
+
+    def _encrypt_subject(self, license_data: dict) -> Dict[str, str]:
+        return self._hybrid_encrypt(json.dumps({
+            "holderName": license_data.get("owner_name", ""),
+            "businessName": license_data.get("business_name", ""),
+            "address": license_data.get("address", ""),
+            "licenseType": license_data["license_type"],
+            "citizenId": license_data.get("citizen_id", ""),
+            "region": license_data.get("region", ""),
+        }))
 
     def revoke_license(self, license_id: str, issuer_did: str, reason: str) -> dict:
         if not self._license_exists(license_id):

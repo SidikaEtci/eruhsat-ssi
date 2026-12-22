@@ -6,8 +6,9 @@ from pathlib import Path
 import io
 import json
 import shutil
+import tempfile
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 
@@ -35,16 +36,17 @@ app.add_middleware(
 )
 
 try:
-    issuer = LicenseIssuer()
+    wallet_service = WalletService()
+    issuer = LicenseIssuer(wallet_service)
     ipfs = IPFSManager()
     auth_manager = AuthManager()
-    wallet_service = WalletService()
     print("\n   All services initialized successfully\n")
 except Exception as exc:
     print(f"\n   Warning during initialization: {exc}\n")
     issuer = None
     ipfs = None
     auth_manager = None
+    wallet_service = None
 
 
 def _serve_html(filename: str) -> HTMLResponse:
@@ -81,7 +83,20 @@ def _parse_expiry_date(expiry_date_str: str) -> datetime | None:
             return None
 
 
+STATUS_REASONS = {
+    "SUSPENDED": ("suspended", "License is suspended"),
+    "CLOSED": ("closed", "Business is closed, license is no longer valid"),
+}
+
+
 def _build_verify_response(license_info: dict) -> dict:
+    if license_info.get("forgotten"):
+        return {"valid": False, "reason": "forgotten",
+                "message": "Personal data was erased under the right to be forgotten"}
+    if license_info.get("status") in STATUS_REASONS:
+        reason, message = STATUS_REASONS[license_info["status"]]
+        return {"valid": False, "reason": reason, "message": message,
+                "license": _license_public_view(license_info)}
     if license_info.get("revoked", False):
         return {
             "valid": False,
@@ -226,8 +241,17 @@ async def logout(token: str = Form(...)):
 
 # ==================== LICENSE MANAGEMENT API ====================
 
+def _require_admin(token: str) -> dict:
+    user = auth_manager.verify_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired token. Please sign in again.")
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges are required")
+    return user
+
+
 @app.post("/api/issue")
-async def issue_license(
+def issue_license(
     license_id: str = Form(...),
     license_type: str = Form(...),
     owner_name: str = Form(...),
@@ -237,36 +261,42 @@ async def issue_license(
     region: str = Form(...),
     issue_date: str = Form(...),
     expiry_date: str = Form(...),
-    holder_id: str = Form(None),    # opsiyonel: cüzdana teklif gönderilir
-    eth_address: str = Form(None),  # holder_id yoksa MetaMask adresi
-    pdf_file: UploadFile = File(None),
+    holder_id: str = Form(...),  # sahibin cüzdan adresi (MetaMask)
+    token: str = Form(""),
+    pdf_file: UploadFile = File(...),
 ):
+    """Ruhsat verir (yalnızca belediye görevlisi) ve imzalı kopyayı sahibinin cüzdanına gönderir."""
+    _require_admin(token)
+    with tempfile.TemporaryDirectory() as tmp:  # açık belge sunucuda kalmaz, IPFS'te şifreli durur
+        pdf_path = Path(tmp) / "document.pdf"
+        with open(pdf_path, "wb") as file:
+            shutil.copyfileobj(pdf_file.file, file)
+        try:
+            result = issuer.issue_license({
+                "license_id": license_id,
+                "license_type": license_type,
+                "owner_name": owner_name,
+                "business_name": business_name,
+                "address": address,
+                "citizen_id": citizen_id,
+                "region": region,
+                "issue_date": issue_date,
+                "expiry_date": expiry_date,
+                "holder_id": holder_id,
+            }, str(pdf_path))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "message": "License issued successfully", "data": result}
+
+
+@app.post("/api/license/status")
+def set_license_status(license_id: str = Form(...), status: str = Form(...), token: str = Form("")):
+    """Askıya alma, yeniden açma, kapanış: redaction değil, zincire yeni durum kaydı."""
+    _require_admin(token)
     try:
-        license_data = {
-            "license_id": license_id,
-            "license_type": license_type,
-            "owner_name": owner_name,
-            "business_name": business_name,
-            "address": address,
-            "citizen_id": citizen_id,
-            "region": region,
-            "issue_date": issue_date,
-            "expiry_date": expiry_date,
-            "holder_id": holder_id or eth_address or "",
-        }
-
-        pdf_path = None
-        if pdf_file and pdf_file.filename:
-            pdf_path = config.DOCUMENTS_DIR / f"{license_id}.pdf"
-            with open(pdf_path, "wb") as file:
-                shutil.copyfileobj(pdf_file.file, file)
-
-        result = issuer.issue_license(license_data, str(pdf_path) if pdf_path else None)
-        return {
-            "success": True,
-            "message": "License issued successfully",
-            "data": result,
-        }
+        return {"success": True, **issuer.set_status(license_id, status)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -288,7 +318,9 @@ async def verify_license(license_id: str):
 
 @app.get("/api/licenses")
 async def get_all_licenses():
-    return {"licenses": issuer.list_licenses()}
+    # Herkese açık liste: TCKN, cüzdan adresi ve imzalı ruhsat (VC) dönmez
+    fields = ("license_id", "license_type", "city_name", "owner_name", "region", "status", "issued_at")
+    return {"licenses": [{k: lic.get(k) for k in fields} for lic in issuer.list_licenses()]}
 
 
 # ==================== BLOCKCHAIN API ====================
@@ -389,14 +421,18 @@ def redact_document_endpoint(
     pdf_file: UploadFile = File(...),
     uid: str = Form(""),  # TPCH: düzeltmeyi yapan kullanıcı (boşsa oturum kullanıcısının karşılığı)
     reason_type: str = Form("YANLIS_KAYIT"),  # TPCH: YANLIS_KAYIT | UNUTULMA
+    # Ruhsatta düzeltilen alanlar (boş: değişmedi); cüzdana giden yeni ruhsatta bunlar yazar
+    owner_name: str = Form(""),
+    business_name: str = Form(""),
+    address: str = Form(""),
+    region: str = Form(""),
+    license_type: str = Form(""),
+    issue_date: str = Form(""),
+    expiry_date: str = Form(""),
 ):
     """Belgeyi 3/5 yetkili onayıyla değiştirir; blok hash'i aynı kalır.
     TPCH defterinde ayrıca uid'nin öznitelikleri kaydın politikasını sağlamalıdır."""
-    user = auth_manager.verify_token(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-    if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="Admin privileges are required")
+    user = _require_admin(token)
     if not pdf_file.filename:
         raise HTTPException(status_code=400, detail="pdf_file is required")
     from redactable.consortium import NAMES
@@ -417,13 +453,17 @@ def redact_document_endpoint(
     if uid and uid not in ROSTER:
         raise HTTPException(status_code=400, detail=f"Bilinmeyen kullanıcı: {uid}")
 
-    new_pdf = config.DOCUMENTS_DIR / f"{license_id}_redacted.pdf"
+    corrections = {k: v.strip() for k, v in {
+        "owner_name": owner_name, "business_name": business_name, "address": address, "region": region,
+        "license_type": license_type, "issue_date": issue_date, "expiry_date": expiry_date,
+    }.items() if v.strip()}
+    new_pdf = config.DOCUMENTS_DIR / f"{info['license_id']}_redacted.pdf"
     with open(new_pdf, "wb") as file:
         shutil.copyfileobj(pdf_file.file, file)
     from redactable.chain_tpch import PolicyDenied
     try:
         result = issuer.redact_document(license_id, str(new_pdf), reason, ids, uid=uid or None,
-                                        reason_type=reason_type)
+                                        reason_type=reason_type, corrections=corrections)
     except PolicyDenied as exc:
         # Kullanıcı kaydın şifreli trapdoor'unu çözemedi: kurumlara hiç gidilmedi
         raise HTTPException(status_code=403, detail={
@@ -578,98 +618,69 @@ def besu_tx(tx_hash: str):
 
 
 # ==================== WALLET API ====================
+# Sahibin işlemlerinde cüzdan adresi istekten değil, MetaMask imzasıyla açılan oturumdan alınır.
 
-@app.post("/api/wallet/register")
-async def register_wallet(
-    holder_id: str = Form(None),
-    eth_address: str = Form(None),
-    display_name: str = Form(""),
-):
-    resolved_holder = (holder_id or eth_address or "").strip()
-    if not resolved_holder:
-        raise HTTPException(status_code=400, detail="holder_id is required.")
+def _wallet_call(fn, *args):
     try:
-        result = wallet_service.register_wallet(resolved_holder, display_name)
-        return {"success": True, **result}
-    except Exception as exc:
+        return fn(*args)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/wallet/{holder_id}")
-async def get_wallet_info(holder_id: str):
-    """Return wallet metadata for a given holder id."""
-    summary = wallet_service.get_wallet_summary(holder_id)
-    if not summary:
-        raise HTTPException(status_code=404, detail="Wallet not found. Please register first.")
-    return summary
+def wallet_holder(authorization: str = Header("")) -> str:
+    return _wallet_call(wallet_service.session_holder, authorization.removeprefix("Bearer "))
 
 
-@app.get("/api/wallet/{holder_id}/credentials")
-async def list_wallet_credentials(holder_id: str):
-    """List all Verifiable Credentials stored in the wallet."""
-    creds = wallet_service.list_credentials(holder_id)
-    return {"holder_id": holder_id.lower(), "credentials": creds, "count": len(creds)}
+@app.post("/api/wallet/login/challenge")
+def wallet_login_challenge(request: Request, address: str = Form(...)):
+    """Açma 1/2: MetaMask'ta imzalanacak tek kullanımlık mesaj."""
+    return _wallet_call(wallet_service.login_challenge, address, request.headers.get("host", ""))
 
 
-@app.get("/api/wallet/{holder_id}/offers")
-async def list_pending_offers(holder_id: str):
-    """List pending credential offers waiting for the citizen to accept."""
-    offers = wallet_service.list_offers(holder_id)
-    return {"holder_id": holder_id.lower(), "offers": offers, "count": len(offers)}
+@app.post("/api/wallet/login")
+def wallet_login(nonce: str = Form(...), signature: str = Form(...)):
+    """Açma 2/2: imza doğruysa oturum anahtarı döner."""
+    return _wallet_call(wallet_service.login, nonce, signature)
 
 
-@app.post("/api/wallet/{holder_id}/accept/{offer_id}")
-async def accept_credential_offer(holder_id: str, offer_id: str):
-    """Citizen accepts a pending credential offer → VC stored in wallet."""
-    try:
-        result = wallet_service.accept_offer(holder_id, offer_id)
-        return {"success": True, **result}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+@app.post("/api/wallet/logout")
+def wallet_logout(authorization: str = Header("")):
+    wallet_service.logout(authorization.removeprefix("Bearer "))
+    return {"success": True}
 
 
-@app.get("/api/wallet/challenge/{holder_id}/{license_id}")
-async def get_presentation_challenge(holder_id: str, license_id: str):
-    """
-    Step 1 of VP flow: generate a one-time challenge string.
-    Returns a one-time presentation token that the citizen shows to the inspector.
-    Expires in 5 minutes and can only be used once.
-    """
-    try:
-        result = wallet_service.create_challenge(holder_id, license_id)
-        return {"success": True, **result}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+@app.get("/api/wallet")
+def wallet_overview(holder: str = Depends(wallet_holder)):
+    """Cüzdandaki ruhsatlar (zincirdeki güncel durumlarıyla) ve bekleyen teklifler."""
+    return wallet_service.overview(holder)
+
+
+@app.post("/api/wallet/accept/{offer_id}")
+def wallet_accept(offer_id: str, holder: str = Depends(wallet_holder)):
+    """Sahip teklifi kabul eder: ruhsat cüzdana girer, redaction hakkı (SAHIP_ özniteliği) verilir."""
+    return {"success": True, **_wallet_call(wallet_service.accept_offer, holder, offer_id)}
+
+
+@app.post("/api/wallet/present/request")
+def wallet_present_request(license_id: str = Form(...), holder: str = Depends(wallet_holder)):
+    """Gösterme 1/2: bu gösterime özel, imzalanacak mesaj."""
+    return _wallet_call(wallet_service.request_presentation, holder, license_id)
 
 
 @app.post("/api/wallet/present")
-async def verify_wallet_presentation(
-    challenge_id: str = Form(...),
-    holder_id: str = Form(None),
-    eth_address: str = Form(None),
-    presentation_token: str = Form(None),
-    signature: str = Form(None),
-):
-    """
-    Step 2 of VP flow: verify a one-time presentation.
+def wallet_present(nonce: str = Form(...), signature: str = Form(...), holder: str = Depends(wallet_holder)):
+    """Gösterme 2/2: imza doğruysa 5 dakikalık, tek kullanımlık kod döner."""
+    return _wallet_call(wallet_service.create_presentation, holder, nonce, signature)
 
-    The inspector enters the presentation code shown by the citizen:
-      - challenge_id          one-time challenge
-      - holder_id             of the holder
-      - presentation_token    one-time token from challenge response
 
-    Returns verification result with license details if valid.
-    """
-    resolved_holder = (holder_id or eth_address or "").strip()
-    resolved_token = (presentation_token or signature or "").strip()
-    if not resolved_holder or not resolved_token:
-        raise HTTPException(status_code=400, detail="holder_id and presentation_token are required")
-    result = wallet_service.verify_presentation(challenge_id, resolved_holder, resolved_token)
-    return result
+@app.post("/api/wallet/verify")
+def wallet_verify(code: str = Form(...)):
+    """Zabıta: kodu kontrol eder. Belediyenin ve sahibin imzasına, zincirdeki son kayda bakılır."""
+    return wallet_service.verify_presentation(code)
 
 
 # ── Wallet web page ───────────────────────────────────────────────────────────
