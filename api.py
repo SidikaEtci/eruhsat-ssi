@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 
+from services.corrections import CorrectionService
 from services.issuer import LicenseIssuer
 from utils.auth import AuthManager
 from utils.ipfs_manager import IPFSManager
@@ -38,6 +39,7 @@ app.add_middleware(
 try:
     wallet_service = WalletService()
     issuer = LicenseIssuer(wallet_service)
+    corrections_service = CorrectionService(issuer, wallet_service)
     ipfs = IPFSManager()
     auth_manager = AuthManager()
     print("\n   All services initialized successfully\n")
@@ -47,6 +49,7 @@ except Exception as exc:
     ipfs = None
     auth_manager = None
     wallet_service = None
+    corrections_service = None
 
 
 def _serve_html(filename: str) -> HTMLResponse:
@@ -412,6 +415,40 @@ async def download_pdf_endpoint(license_id: str = Form(...), token: str = Form(.
 
 # ==================== REDACTION (ADMIN) ====================
 
+def _authority_ids(value: str) -> list[int]:
+    from redactable.consortium import NAMES
+    try:
+        ids = [int(x) for x in value.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="authority_ids: ör. 1,3,5")
+    if not ids or any(i not in NAMES for i in ids):
+        raise HTTPException(status_code=400, detail="authority_ids yalnızca 1-5 arası olabilir")
+    return ids
+
+
+def _redact_with(pdf_file: UploadFile, uid: str, fn) -> dict:
+    """Yüklenen PDF'i geçici dosyaya yazar, fn(yol) ile redaction'ı çalıştırır, hataları arayüze çevirir."""
+    from redactable.chain_tpch import PolicyDenied
+    with tempfile.TemporaryDirectory() as tmp:
+        new_pdf = Path(tmp) / "document.pdf"
+        with open(new_pdf, "wb") as file:
+            shutil.copyfileobj(pdf_file.file, file)
+        try:
+            return fn(str(new_pdf))
+        except PolicyDenied as exc:
+            # Kullanıcı kaydın şifreli trapdoor'unu çözemedi: kurumlara hiç gidilmedi
+            raise HTTPException(status_code=403, detail={
+                "stage": "policy", "message": str(exc), "uid": uid, "decisions": [],
+            }) from exc
+        except PermissionError as exc:
+            # Eşik sağlanamadı: arayüz her kurumun kararını gösterir
+            raise HTTPException(status_code=403, detail={
+                "stage": "threshold", "message": str(exc), "decisions": getattr(exc, "decisions", []),
+            }) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Redaction failed: {exc}") from exc
+
+
 @app.post("/api/redact")
 def redact_document_endpoint(
     license_id: str = Form(...),
@@ -435,14 +472,7 @@ def redact_document_endpoint(
     user = _require_admin(token)
     if not pdf_file.filename:
         raise HTTPException(status_code=400, detail="pdf_file is required")
-    from redactable.consortium import NAMES
-    try:
-        ids = [int(x) for x in authority_ids.split(",") if x.strip()]
-    except ValueError:
-        raise HTTPException(status_code=400, detail="authority_ids: ör. 1,3,5")
-    if not ids or any(i not in NAMES for i in ids):
-        raise HTTPException(status_code=400, detail="authority_ids yalnızca 1-5 arası olabilir")
-
+    ids = _authority_ids(authority_ids)
     info = issuer.get_license_info(license_id)
     if not info:
         raise HTTPException(status_code=404, detail="License not found")
@@ -457,29 +487,34 @@ def redact_document_endpoint(
         "owner_name": owner_name, "business_name": business_name, "address": address, "region": region,
         "license_type": license_type, "issue_date": issue_date, "expiry_date": expiry_date,
     }.items() if v.strip()}
-    new_pdf = config.DOCUMENTS_DIR / f"{info['license_id']}_redacted.pdf"
-    with open(new_pdf, "wb") as file:
-        shutil.copyfileobj(pdf_file.file, file)
-    from redactable.chain_tpch import PolicyDenied
-    try:
-        result = issuer.redact_document(license_id, str(new_pdf), reason, ids, uid=uid or None,
-                                        reason_type=reason_type, corrections=corrections)
-    except PolicyDenied as exc:
-        # Kullanıcı kaydın şifreli trapdoor'unu çözemedi: kurumlara hiç gidilmedi
-        raise HTTPException(status_code=403, detail={
-            "stage": "policy", "message": str(exc), "uid": uid, "decisions": [],
-        }) from exc
-    except PermissionError as exc:
-        # Eşik sağlanamadı: arayüz her kurumun kararını gösterir
-        raise HTTPException(status_code=403, detail={
-            "stage": "threshold", "message": str(exc), "decisions": getattr(exc, "decisions", []),
-        }) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Redaction failed: {exc}") from exc
-    finally:
-        new_pdf.unlink(missing_ok=True)
-
+    result = _redact_with(pdf_file, uid, lambda path: issuer.redact_document(
+        license_id, path, reason, ids, uid=uid or None, reason_type=reason_type, corrections=corrections))
     return {"success": True, "redacted_by": user["username"], "uid": uid or None, **result}
+
+
+# Ruhsat sahiplerinin cüzdandan gönderdiği düzeltme talepleri
+
+@app.get("/api/corrections")
+def list_corrections(authorization: str = Header("")):
+    """Belediyede bekleyen talepler (kişisel veri içerir: yalnızca admin)."""
+    _require_admin(authorization.removeprefix("Bearer "))
+    return {"requests": corrections_service.pending()}
+
+
+@app.post("/api/corrections/{request_id}/approve")
+def approve_correction(request_id: str, token: str = Form(...), authority_ids: str = Form("1,2,3,4,5"),
+                       pdf_file: UploadFile = File(...)):
+    """Belediye doğru belgeyi yükler ve imzalar; redaction'ı yapan, talebi imzalayan ruhsat sahibidir."""
+    _require_admin(token)
+    ids = _authority_ids(authority_ids)
+    result = _redact_with(pdf_file, "", lambda path: corrections_service.approve(request_id, path, ids))
+    return {"success": True, **result}
+
+
+@app.post("/api/corrections/{request_id}/reject")
+def reject_correction(request_id: str, token: str = Form(...), answer: str = Form("")):
+    _require_admin(token)
+    return {"success": True, **_wallet_call(corrections_service.reject, request_id, answer)}
 
 
 @app.get("/api/tpch/users")
@@ -656,7 +691,7 @@ def wallet_logout(authorization: str = Header("")):
 @app.get("/api/wallet")
 def wallet_overview(holder: str = Depends(wallet_holder)):
     """Cüzdandaki ruhsatlar (zincirdeki güncel durumlarıyla) ve bekleyen teklifler."""
-    return wallet_service.overview(holder)
+    return corrections_service.decorate(holder, wallet_service.overview(holder))
 
 
 @app.post("/api/wallet/accept/{offer_id}")
@@ -675,6 +710,23 @@ def wallet_present_request(license_id: str = Form(...), holder: str = Depends(wa
 def wallet_present(nonce: str = Form(...), signature: str = Form(...), holder: str = Depends(wallet_holder)):
     """Gösterme 2/2: imza doğruysa 5 dakikalık, tek kullanımlık kod döner."""
     return _wallet_call(wallet_service.create_presentation, holder, nonce, signature)
+
+
+@app.post("/api/wallet/correction/request")
+def wallet_correction_request(
+    license_id: str = Form(...), address: str = Form(""), business_name: str = Form(""),
+    owner_name: str = Form(""), region: str = Form(""), note: str = Form(""),
+    holder: str = Depends(wallet_holder),
+):
+    """Düzeltme isteme 1/2: sahibin yazdığı doğru bilgileri içeren, imzalanacak mesaj."""
+    fields = {"address": address, "business_name": business_name, "owner_name": owner_name, "region": region}
+    return _wallet_call(corrections_service.prepare, holder, license_id, fields, note)
+
+
+@app.post("/api/wallet/correction")
+def wallet_correction(nonce: str = Form(...), signature: str = Form(...), holder: str = Depends(wallet_holder)):
+    """Düzeltme isteme 2/2: imza doğruysa talep belediyeye gider."""
+    return {"success": True, **_wallet_call(corrections_service.submit, holder, nonce, signature)}
 
 
 @app.post("/api/wallet/verify")

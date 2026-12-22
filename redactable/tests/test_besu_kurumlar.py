@@ -23,7 +23,9 @@ def _up():
 pytestmark = pytest.mark.skipif(not _up(), reason="Besu ya da kurum servisleri (9001-9005) yok")
 
 eth_account = pytest.importorskip("eth_account")
+import eth_account.messages  # noqa: E402
 import kaynak  # noqa: E402
+import sahip  # noqa: E402
 import tpch  # noqa: E402
 import besu_rpc  # noqa: E402
 from attr_authority import AttributeAuthority, keygen_msg  # noqa: E402
@@ -55,7 +57,7 @@ def env(tmp_path_factory):
     kaynak.register_on_chain(chain.c, issuer, cid, base=orgs)
     for uid in w:
         chain.c.transact(aa_acct, cid, "registerUser", uid, b256(w[uid].user.pk))
-    return SimpleNamespace(cid=cid, address=address, aa=aa, w=w, chain=chain, orgs=orgs)
+    return SimpleNamespace(cid=cid, address=address, aa=aa, aa_acct=aa_acct, w=w, chain=chain, orgs=orgs)
 
 
 def _src(env, lid, cid, doc, org, doc_type):
@@ -94,3 +96,37 @@ def test_kurumlar_yanlis_kaynagi_reddeder(env):
     details = [d["detail"] for d in e.value.decisions if d["status"] == "rejected"]
     assert len(details) == 5 and all("kaynak kurum KVK" in d for d in details)
     assert env.chain._meta(env.chain.find(lid))["version"] == 0
+
+
+def test_kurumlar_sahibin_metamask_onayini_arar(env):
+    """uid cüzdan adresiyse sunucudaki anahtar yetmez: talebi o cüzdan bu ruhsat ve belge için imzalamış olmalı."""
+    key = eth_account.Account.create()
+    uid = key.address.lower()
+
+    def request(lid, doc="aa" * 32, signer=key):
+        r = {"license_id": lid, "document_hash": doc, "corrections": {"address": "Dogru Mah. 5"}, "note": "",
+             "nonce": secrets.token_hex(16)}
+        text = eth_account.messages.encode_defunct(text=sahip.message(r, uid))
+        return {**r, "signature": signer.sign_message(text).signature.hex()}
+
+    lid = f"2026-KON-M{secrets.randbelow(10**6)}"
+    env.chain.add_license_record(lid, "QmYanlis", "aa" * 32, env.w["ayse.yilmaz"])
+    env.aa.grant_owner(kaynak.owner_cert(lid, uid, base=env.orgs))
+    ali = _wallet(env.aa, uid)
+    env.chain.c.transact(env.aa_acct, env.cid, "registerUser", uid, b256(ali.user.pk))
+    reason = sahip.reason({"address": ""})
+
+    def redact(owner_request, why=reason):
+        return env.chain.redact_license_record(
+            lid, "QmDogru", "bb" * 32, why, ali, owner_request=owner_request,
+            source=_src(env, lid, "QmDogru", "bb" * 32, "BELEDIYE", "DUZELTILMIS_RUHSAT"))
+
+    bad = [(None, reason), (request(lid, signer=eth_account.Account.create()), reason),
+           (request("2026-KON-BASKA"), reason), (request(lid, doc="cc" * 32), reason),
+           (request(lid), "Baska bir gerekce")]
+    for owner_request, why in bad:
+        with pytest.raises(RedactionDenied) as e:
+            redact(owner_request, why)
+        assert all("onayı" in d["detail"] for d in e.value.decisions)
+    out = redact(request(lid))
+    assert out["modifier"] == uid and out["chain_valid"] and len(out["approved_by"]) == 3

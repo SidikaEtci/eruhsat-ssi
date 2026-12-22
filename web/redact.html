@@ -238,9 +238,17 @@
         </details>
     </div>
 
+    <!-- Ruhsat sahiplerinin talepleri -->
+    <div class="card" id="requestsCard" style="display:none">
+        <h2>Ruhsat sahiplerinden gelen talepler</h2>
+        <p class="lead">Sahibi doğru bilgiyi yazdı ve MetaMask ile imzaladı. Siz yalnızca doğru belgeyi yükleyip imzalarsınız;
+            düzeltme sahibin adına yapılır ve adım 2'de seçili kurumlardan en az 3'ü onaylamalıdır.</p>
+        <div id="requestList"></div>
+    </div>
+
     <!-- 1. Ruhsat seçimi -->
     <div class="card">
-        <h2><span class="step-badge">1</span>Düzeltilecek ruhsatı seçin</h2>
+        <h2><span class="step-badge">1</span>Talep olmadan düzeltilecek ruhsatı seçin</h2>
         <p class="lead">Yalnızca redakte edilebilir zincirde kaydı olan ruhsatlar listelenir.</p>
         <div class="field">
             <select id="licenseSelect"><option value="">Yükleniyor…</option></select>
@@ -534,11 +542,11 @@ async function loadCurrent(licenseId) {
     const T = B.tpch;
     const history = B.redactions.length
         ? `<table><tr><th>Zaman</th><th>Gerekçe</th>${T ? '<th>Düzelten</th>' : ''}<th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
-            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}${r.source ? `<br><span class="hint">${esc(r.reason_type)} · belge: ${esc(r.source.org)} (${esc(r.source.doc_type)})</span>` : ''}</td>${T ? `<td class="mono">${esc(r.modifier || '—')}</td>` : ''}<td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
+            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}${r.source ? `<br><span class="hint">${esc(r.reason_type)} · belge: ${esc(r.source.org)} (${esc(r.source.doc_type)})</span>` : ''}</td>${T ? `<td class="mono">${esc(ownerLabel(r.modifier))}</td>` : ''}<td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
         : '<p class="hint">Bu kayıt henüz hiç düzeltilmedi.</p>';
     const tpchRows = T ? `
             <div class="k">Erişim politikası</div><div class="mono">${esc(T.policy)}</div>
-            <div class="k">Kaydı oluşturan / son düzelten</div><div class="mono">${esc(T.creator)} / ${esc(T.uid)}</div>
+            <div class="k">Kaydı oluşturan / son düzelten</div><div class="mono">${esc(T.creator)} / ${esc(ownerLabel(T.uid))}</div>
             <div class="k">Kurum hash'i (h1)</div><div>${fullValue(T.h1)}</div>
             <div class="k">Politika hash'i (h2)</div><div>${fullValue(T.h2)}</div>` : '';
     const ledger = data.chain.backend && data.chain.backend.startsWith('besu')
@@ -559,12 +567,83 @@ async function loadCurrent(licenseId) {
             <div class="k">Belge özeti (SHA-256)</div><div>${fullValue(B.data.document_hash)}</div>
             <div class="k">Zincir bütünlüğü</div><div><span class="tag ${data.chain.valid ? 'tag-ok' : 'tag-bad'}">${data.chain.valid ? '✓ Geçerli' : '✗ ' + esc(data.chain.message)}</span> <span class="hint">(${data.chain.length} kayıt zincir dışında bağımsız doğrulandı)</span></div>
         </div>
-        <div class="alert alert-info" style="margin-top:14px">Zincirde kişisel veri yok: yalnızca belgenin <strong>adresi</strong> ve <strong>özeti</strong> tutuluyor. Belgenin kendisi şifreli olarak IPFS'te.</div>
+        <div class="alert alert-info" style="margin-top:14px">Zincirde ad, adres gibi bilgiler yok: belgenin <strong>adresi</strong> ve <strong>özeti</strong>, düzeltmeyi yapan ruhsat sahibiyse cüzdan adresi tutuluyor. Belgenin kendisi şifreli olarak IPFS'te.</div>
         <h4>Düzeltme geçmişi</h4>
         ${history}`;
     if (!B.data.ipfs_cid) {
         box.innerHTML += '<div class="alert alert-warn" style="margin-top:12px">Bu ruhsat PDF olmadan verilmiş. Düzeltme yapılabilir; yeni belge eklenmiş olur.</div>';
     }
+}
+
+// ── Ruhsat sahiplerinin talepleri ────────────────────────────────────
+const ownerLabel = uid => /^0x[0-9a-f]{40}$/.test(uid || '') ? `Ruhsat sahibi (${short(uid, 8, 4)})` : (uid || '—');
+
+async function loadRequests() {
+    if (!isAdmin) return;
+    const box = document.getElementById('requestList');
+    document.getElementById('requestsCard').style.display = 'block';
+    const res = await fetch('/api/corrections', { headers: { Authorization: 'Bearer ' + token } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { box.innerHTML = `<div class="alert alert-err">${esc(data.detail || 'Talepler alınamadı')}</div>`; return; }
+    box.innerHTML = data.requests.length ? data.requests.map(r => `
+        <form class="point request" style="margin-bottom:14px" data-id="${esc(r.request_id)}" data-license="${esc(r.license_id)}">
+            <h3 style="margin-top:0">${esc(r.license_id)} — ${esc(r.business_name)}</h3>
+            <div class="hint">${esc(fmtTime(r.created_at))} · imzalayan cüzdan ${esc(short(r.holder_id, 8, 4))}</div>
+            <table><tr><th>Bilgi</th><th>Ruhsatta yazan</th><th>Sahibinin istediği</th></tr>${r.changes.map(c => `
+                <tr><td>${esc(c.field)}</td><td>${esc(c.old || '—')}</td><td><strong>${esc(c.new)}</strong></td></tr>`).join('')}</table>
+            ${r.note ? `<p style="margin-top:10px">Açıklama: ${esc(r.note)}</p>` : ''}
+            <label class="lbl" style="margin-top:14px">Doğru belge (PDF)
+                <input type="file" name="pdf" accept=".pdf" required style="margin-top:6px"></label>
+            <button class="btn" style="margin-top:10px">Belgeyi imzala ve kurumlara gönder</button>
+            <details><summary>Talebi reddet</summary>
+                <input type="text" name="answer" maxlength="500" aria-label="Ret nedeni" placeholder="Nedeni ruhsat sahibine gösterilir">
+                <button type="button" class="btn-small" data-reject style="margin-top:8px">Reddet</button>
+            </details>
+        </form>`).join('') : '<p class="hint">Bekleyen talep yok.</p>';
+}
+
+async function approveRequest(form) {
+    const lid = form.dataset.license, ids = [...selected].sort((a, b) => a - b);
+    const body = new FormData();
+    body.append('token', token);
+    body.append('authority_ids', ids.join(','));
+    body.append('pdf_file', form.pdf.files[0]);
+    const buttons = document.querySelectorAll('#requestList button');
+    const btn = form.querySelector('.btn'), label = btn.textContent;
+    buttons.forEach(b => b.disabled = true);
+    btn.textContent = 'Kurumlardan onay isteniyor…';
+    try {
+        document.getElementById('licenseSelect').value = lid;
+        await loadCurrent(lid);
+        if (!current) throw new Error('Ruhsatın zincir kaydı okunamadı');
+        const before = { hash: current.block.hash, cid: current.block.data.ipfs_cid,
+                         doc: current.block.data.document_hash, valid: current.chain.valid };
+        const res = await fetch(`/api/corrections/${encodeURIComponent(form.dataset.id)}/approve`, { method: 'POST', body });
+        const data = await res.json();
+        if (res.ok) {
+            renderSuccess(data, before, ids);
+            await Promise.all([loadRequests(), loadLicenses(lid)]);
+        } else if (data.detail && data.detail.stage === 'policy') renderPolicyDenied(data.detail);
+        else if (data.detail && data.detail.decisions && data.detail.decisions.length) renderDenied(data.detail, ids);
+        else renderError((data.detail && data.detail.message) || data.detail || 'Düzeltme yapılamadı', res.status === 401);
+    } catch (e) {
+        renderError(e.message);
+    } finally {
+        buttons.forEach(b => b.disabled = false);
+        btn.textContent = label;
+        document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth' });
+    }
+}
+
+async function rejectRequest(form) {
+    const body = new FormData();
+    body.append('token', token);
+    body.append('answer', form.answer.value);
+    const res = await fetch(`/api/corrections/${encodeURIComponent(form.dataset.id)}/reject`, { method: 'POST', body });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { await loadRequests(); return; }
+    renderError(data.detail || 'Talep reddedilemedi', res.status === 401);
+    document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth' });
 }
 
 // ── Talep gönderme ───────────────────────────────────────────────────
@@ -696,7 +775,7 @@ function renderSuccess(r, before, ids) {
         <h4>Ne oldu? (adım adım)</h4>
         <ul class="timeline">
             <li><span class="ic">✅</span><div><strong>Yeni belge şifrelendi ve IPFS'e yüklendi.</strong><div class="hint">Yeni adres: <span class="mono">${esc(short(r.new_cid, 14, 8))}</span></div></div></li>
-            ${r.modifier ? `<li><span class="ic">✅</span><div><strong>Politika sağlandı: ${esc(r.modifier)}</strong><div class="hint">Kullanıcının cüzdanı kaydın şifreli geçici anahtarını çözdü ve politika hash'i (h2) için yeni değerleri hesapladı; işlemi kendi anahtarıyla imzaladı.</div></div></li>` : ''}
+            ${r.modifier ? `<li><span class="ic">✅</span><div><strong>Politika sağlandı: ${esc(ownerLabel(r.modifier))}</strong><div class="hint">Kullanıcının cüzdanı kaydın şifreli geçici anahtarını çözdü ve politika hash'i (h2) için yeni değerleri hesapladı; işlemi kendi anahtarıyla imzaladı.</div></div></li>` : ''}
             <li><span class="ic">✅</span><div><strong>Kurumlardan onay istendi.</strong>${renderDecisions(r.decisions, ids)}</div></li>
             <li><span class="ic">✅</span><div><strong>${r.approved_by.length} kısmi pay birleştirildi.</strong><div class="hint">Her payın doğruluğu sıfır bilgi kanıtıyla kontrol edildi; birleşen paylardan yeni rastgelelik değeri (r′) hesaplandı. Gizli anahtar hiçbir yerde yeniden oluşturulmadı.</div></div></li>
             <li><span class="ic">${r.chain_valid ? '✅' : '❌'}</span><div><strong>Zincir güncellendi ve yeniden doğrulandı:</strong> ${r.chain_valid ? 'bütünlük geçerli.' : esc(r.chain_message)}${r.besu ? `<div class="hint">Besu işlemi <span class="mono">${esc(short(r.besu.tx, 10, 6))}</span> (blok ${r.besu.block}, ${r.besu.gas_used.toLocaleString('tr-TR')} gas, kayıt sürümü ${r.besu.version}). Sözleşme yeni değerleri kendisi doğruladı.</div>` : ''}</div></li>
@@ -771,7 +850,10 @@ document.getElementById('reasonType').addEventListener('change', e => {
 document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
     document.getElementById('reason').value = c.dataset.reason;
 }));
+document.getElementById('requestList').addEventListener('submit', e => { e.preventDefault(); approveRequest(e.target); });
+document.getElementById('requestList').addEventListener('click', e => { if (e.target.closest('[data-reject]')) rejectRequest(e.target.closest('form')); });
 renderAuth();
+loadRequests();
 loadTpch();
 loadAuthorities().then(() => loadLicenses());
 </script>

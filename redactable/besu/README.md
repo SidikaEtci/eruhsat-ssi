@@ -148,6 +148,9 @@ DKG yenilenirse `y` değişir. Bu durumda `deploy --force` ile yeni sözleşme k
   kopya geçersizdir (`superseded`). Askı ve kapanış yeni kayıttır (`POST /api/license/status`).
 - **Kabul:** sahip ruhsatı kabul edince AA, belediyenin sahiplik belgesiyle `SAHIP_<ruhsatNo>` özniteliğini verir
   (`backend.grant_owner`, uid = cüzdan adresi).
+- **Düzeltme isteme:** sahip cüzdanda doğru bilgiyi yazar ve MetaMask ile imzalar (`sahip.py`). Belediye `/redact`
+  sayfasında doğru belgeyi yükleyip imzalar; redaction'ı yapan kişi (`uid`) sahibin cüzdan adresidir. Her kurum MetaMask
+  imzasını, ruhsat numarasını ve düzeltilen belgenin zincirdeki özetini kendisi kontrol eder; imza yoksa onay vermez.
 - Hikâyenin tamamı: `.venv/bin/python scripts/demo_wallet.py`
 
 ## Sınırlar
@@ -155,6 +158,10 @@ DKG yenilenirse `y` değişir. Bu durumda `deploy --force` ile yeni sözleşme k
 - Askı ya da kapanış yeni kayıt eklediği için aynı belgenin CID'i ve özeti önceki kayıtta da durur. Redaction yalnızca en
   güncel kaydı değiştirir: bu ruhsatlarda unutulma hakkı sonrasında önceki kayıtta eski CID ve özet kalır. Belgenin kendisi
   IPFS'ten silinir.
+- Sahibin CP-ABE ve Schnorr anahtarları sunucudadır. MetaMask imzasını kurumlar kontrol eder, sözleşme etmez: 3 kurum
+  anlaşırsa sahibin imzası olmadan da onun adına kayıt yazılabilir.
+- Sahip yazdığı bilgileri imzalar, belediyenin sonradan yüklediği PDF'i değil. PDF'in içeriğine belediye kefildir.
+- Sahip düzeltme yapınca cüzdan adresi zincirde ruhsatla ilişkilenir ve silinemez (`RecordRedacted.editor`).
 - Ruhsatın kopyası sunucudaki cüzdan dosyasındadır; sahibin elinde olan yalnızca imza anahtarıdır.
 
 - Besu'da blok geçmişi değişmez. `append` işleminin calldata'sında eski CID ve belge özeti kalır.

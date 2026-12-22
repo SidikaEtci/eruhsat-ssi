@@ -167,6 +167,13 @@ class WalletService:
         storage.set_owner_right(holder, license_id, state)
         return state
 
+    def ensure_owner_right(self, holder: str, license_id: str) -> None:
+        """Kabulde verilemeyen öznitelik (AA kapalıydı) redaction'dan önce tamamlanır."""
+        rights = storage.ensure_wallet(holder).get("owner_rights", {})
+        if rights.get(license_id) not in ("granted", "unavailable"):
+            if self._grant_owner(holder, license_id) == "pending":
+                raise RuntimeError("Ruhsat sahibinin düzeltme hakkı tanımlanamadı (öznitelik otoritesi çalışıyor mu?)")
+
     # ── Gösterme ─────────────────────────────────────────────────────────────
     def request_presentation(self, holder: str, license_id: str) -> dict:
         credential = storage.get_credential(holder, license_id)

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 import dkg
 import kanit
 import net
+import sahip
 import tch
 from consortium import NAMES, N, T, BOARD_PORT, port
 
@@ -106,6 +107,7 @@ class Req(BaseModel):
     source: dict | None = None   # {"org", "doc_type", "R", "s"}: kaynak kurum imzası
     new_cid: str = ""
     new_doc_hash: str = ""
+    owner_request: dict | None = None  # uid cüzdan adresiyse: sahibin MetaMask ile imzaladığı talep (sahip.py)
 
 
 def _deny(msg: str):
@@ -123,7 +125,7 @@ def _check_ledger(q: Req, rules: bool = True) -> bytes | None:
         c = besu_rpc.Contract(besu_rpc.Rpc(BESU_RPC, timeout=5), q.ledger["address"])
         idx = int(q.ledger["idx"])
         on_m, on_h = c.call("messageOf", idx), c.call("thresholdHash", idx)  # TpchLedger
-        lid, _cid, _doc, status, _ed, _ctd, _cr, ver, _ctx = c.call("getRecord", idx)
+        lid, _cid, doc, status, _ed, _ctd, _cr, ver, _ctx = c.call("getRecord", idx)
         found, latest = c.call("latestIndex", lid)
         prev = c.call("linkOf", idx - 1) if idx else None
         chain_id = int(c.rpc("eth_chainId"), 16)
@@ -156,6 +158,12 @@ def _check_ledger(q: Req, rules: bool = True) -> bytes | None:
     if q.m_new != kanit.tpch_msg(chain_id, q.ledger["address"], idx, ver + 1, lid, q.new_cid,
                                  q.new_doc_hash, status, prev):
         _deny("yeni mesaj, istenen belgeyle uyuşmuyor")
+    if sahip.is_owner(q.uid):  # sahibin anahtarı sunucuda: talebi gerçekten sahibi mi imzaladı?
+        o = q.owner_request or {}
+        if not sahip.verify(o, q.uid):
+            _deny("ruhsat sahibinin MetaMask onayı yok ya da geçersiz")
+        if o["license_id"] != lid or o["document_hash"] != doc or q.reason != sahip.reason(o["corrections"]):
+            _deny("ruhsat sahibinin onayı bu kayıt için değil")
     ctx = kanit.ctx_digest(kanit.reason_digest(q.reason), kanit.REASON_TYPES[q.reason_type], sd, org)
     try:
         uid_ok = bool(user_pk) and kanit.schnorr_verify(

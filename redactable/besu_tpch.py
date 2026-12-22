@@ -275,9 +275,11 @@ class BesuTpchChain:
                                   license_id, new_doc_hash, new_cid)
 
     def redact_license_record(self, license_id, new_cid, new_doc_hash, reason, w: Wallet,
-                              authority_ids=(1, 2, 3, 4, 5), reason_type="YANLIS_KAYIT", source=None):
+                              authority_ids=(1, 2, 3, 4, 5), reason_type="YANLIS_KAYIT", source=None,
+                              owner_request=None):
         """Önce politika (kullanıcı C'yi kendi makinesinde çözebiliyor mu), sonra 3/5 kurum payı.
         source: yeni belgeyi düzenleyen kurumun imzası {"org", "doc_type", "R", "s"} (kaynak.sign_source).
+        owner_request: uid bir cüzdan adresiyse sahibin MetaMask ile imzaladığı talep (sahip.py), kurumlar doğrular.
         Hata: PolicyDenied | RedactionDenied(decisions) | ValueError (eksik tür ya da kaynak)."""
         if reason_type not in kanit.REASON_TYPES:
             raise ValueError(f"Gerekçe türü YANLIS_KAYIT ya da UNUTULMA olmalı (gelen: {reason_type})")
@@ -307,7 +309,7 @@ class BesuTpchChain:
         ctx = kanit.ctx_digest(reason_digest, rt, sd, source["org"])
         self.ensure_user(uid)  # kurumlar talep edenin imzasını zincirdeki anahtarla doğrular
         extra = {"reason_type": reason_type, "uid": uid, "source": source, "new_cid": new_cid,
-                 "new_doc_hash": new_doc_hash,
+                 "new_doc_hash": new_doc_hash, "owner_request": owner_request,
                  "uid_sig": kanit.sig_hex(schnorr_sign(w.user, kanit.request_digest(m_new, ctx, uid)))}
         hx = lambda k: "0x" + t[k].hex()  # noqa: E731
         r1, s1, approved, decisions, approvals = threshold_collision(

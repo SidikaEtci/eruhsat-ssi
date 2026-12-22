@@ -141,6 +141,16 @@
   .pc-timer { font-family: var(--mono); font-size: 22px; color: var(--accent2); margin: 14px 0 4px; text-align: center; }
   .pc-status { font-size: 12px; color: var(--muted); text-align: center; }
 
+  /* ── Correction form ── */
+  .pc-box.wide { max-width: 520px; max-height: 92vh; overflow: auto; }
+  .fix-field { display: block; margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .fix-field input, .fix-field select, .fix-field textarea {
+    display: block; width: 100%; margin-top: 5px; padding: 9px 11px; font: 14px var(--sans); color: var(--text);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  }
+  .fix-field .changed { border-color: var(--accent); }
+  .fix-note { font-size: 13px; margin-top: 6px; }
+
   /* ── Verify panel ── */
   .verify-result { border-radius: 8px; padding: 16px 18px; margin-top: 14px; display: none; }
   .verify-result.ok  { background: #1a4731; border: 1px solid var(--green); }
@@ -236,12 +246,31 @@
   </div>
 </div>
 
+<div class="pc-overlay" id="fix-modal" role="dialog" aria-modal="true" aria-labelledby="fix-title">
+  <form class="pc-box wide" id="fix-form">
+    <div id="fix-title" style="font-weight:600;margin-bottom:4px">Düzeltme iste</div>
+    <div style="font-size:13px;color:var(--muted)">Yalnızca yanlış olan bilgiyi doğrusuyla değiştirin. Belediye doğru belgeyi hazırlar, en az 3 kurum onaylarsa yeni ruhsat cüzdanınıza gelir.</div>
+    <label class="fix-field">Adres<input name="address" maxlength="200"></label>
+    <label class="fix-field">İlçe<select name="region"></select></label>
+    <label class="fix-field">İşletme adı<input name="business_name" maxlength="200"></label>
+    <label class="fix-field">İşletme sahibi<input name="owner_name" maxlength="200"></label>
+    <label class="fix-field">Belediyeye açıklama (isteğe bağlı)<textarea name="note" rows="2" maxlength="500" placeholder="Ör. Kapı numarası tapuda 5 yazıyor."></textarea></label>
+    <div id="fix-error" role="alert" style="color:var(--red);font-size:13px;margin-top:12px;display:none"></div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="btn btn-primary" id="fix-submit">MetaMask ile onayla ve gönder</button>
+      <button type="button" class="btn btn-ghost" id="fix-close">Vazgeç</button>
+    </div>
+  </form>
+</div>
+
 <div id="toast" role="status"></div>
 
 <script>
 // Oturum yalnızca MetaMask imzasıyla açılır; adres sunucuda oturumdan okunur.
 let session = JSON.parse(sessionStorage.getItem('walletSession') || 'null');
 let timer = null;
+let credentials = [];
+let fixing = null;  // düzeltme formu açık olan ruhsat
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day = v => v ? new Date(v).toLocaleDateString('tr-TR') : '—';
@@ -305,6 +334,8 @@ function closeWallet() {
   session = null;
   sessionStorage.removeItem('walletSession');
   closeCode();
+  closeFix();
+  credentials = [];
   $('offer-list').innerHTML = $('cred-list').innerHTML = '';
   render(false);
 }
@@ -319,6 +350,7 @@ function render(open) {
 // ── Ruhsatlar ──
 async function loadWallet() {
   const w = await api('/api/wallet', null, 'GET');
+  credentials = w.credentials;
   $('connected-addr').textContent = w.holder_id.slice(0, 8) + '…' + w.holder_id.slice(-6);
   $('offers-box').style.display = w.offers.length ? 'block' : 'none';
   $('offer-list').innerHTML = w.offers.map(o => `
@@ -338,11 +370,66 @@ async function loadWallet() {
         <div class="cred-meta">${esc(c.address)}, ${esc(c.region)} / ${esc(c.city)}</div>
         <div class="cred-meta">Son geçerlilik: ${esc(day(c.valid_until))}</div>
         ${c.valid ? '' : `<div style="color:var(--red);font-size:13px;margin-top:6px">${esc(c.message)}</div>`}
-        ${c.owner_right === 'granted' ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Bu ruhsat için düzeltme isteme hakkınız tanımlı.</div>' : ''}
+        ${correctionNote(c)}
       </div>
-      <div class="cred-actions">${c.valid ? `<button class="btn btn-primary btn-sm" data-present="${esc(c.license_id)}">Göster</button>` : ''}</div>
+      <div class="cred-actions">${c.valid ? `<button class="btn btn-primary btn-sm" data-present="${esc(c.license_id)}">Göster</button>
+        <button class="btn btn-ghost btn-sm" data-fix="${esc(c.license_id)}">Düzeltme iste</button>` : ''}</div>
     </div>`).join('') : '<div class="empty">Henüz kabul ettiğiniz ruhsat yok.</div>';
   render(true);
+}
+
+// ── Düzeltme isteme ──
+function correctionNote(c) {
+  const r = c.correction;
+  if (!r) return '';
+  const line = (color, text) => `<div class="fix-note" style="color:var(${color})">${esc(text)}</div>`;
+  if (r.status === 'pending') return line('--yellow', 'Düzeltme isteğiniz belediyede bekliyor: ' + Object.values(r.corrections).join(', '));
+  if (r.status === 'rejected') return line('--red', 'Belediye düzeltme isteğinizi reddetti: ' + r.answer);
+  if (r.status === 'done' && !c.valid) return line('--green', 'İsteğiniz onaylandı. Yukarıdaki düzeltilmiş ruhsatı kabul edin.');
+  return '';
+}
+
+async function openFix(licenseId) {
+  const c = credentials.find(x => x.license_id === licenseId), form = $('fix-form');
+  if (!c) return;
+  const { districts } = await api('/api/settings', null, 'GET');
+  form.region.innerHTML = districts.map(d => `<option>${esc(d)}</option>`).join('');
+  form.reset();
+  for (const k of ['address', 'region', 'business_name', 'owner_name']) {
+    form[k].value = c[k] || '';
+    form[k].classList.remove('changed');
+  }
+  fixing = c;
+  $('fix-title').textContent = 'Düzeltme iste: ' + licenseId;
+  $('fix-error').style.display = 'none';
+  $('fix-modal').classList.add('open');
+  form.address.focus();
+}
+function closeFix() {
+  fixing = null;
+  $('fix-modal').classList.remove('open');
+}
+
+async function submitFix(e) {
+  e.preventDefault();
+  const form = $('fix-form'), btn = $('fix-submit'), err = $('fix-error');
+  err.style.display = 'none';
+  btn.disabled = true;
+  btn.textContent = 'MetaMask onayı bekleniyor…';
+  try {
+    const fields = Object.fromEntries(new FormData(form));
+    const { nonce, message } = await api('/api/wallet/correction/request', { ...fields, license_id: fixing.license_id });
+    await api('/api/wallet/correction', { nonce, signature: await sign(message, session.holder_id) });
+    closeFix();
+    toast('Düzeltme isteğiniz belediyeye gönderildi', 'var(--green)');
+    await loadWallet();
+  } catch (e2) {
+    err.textContent = errorText(e2);
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'MetaMask ile onayla ve gönder';
+  }
 }
 
 async function acceptOffer(btn) {
@@ -423,7 +510,16 @@ $('logout-btn').addEventListener('click', () => { api('/api/wallet/logout').catc
 $('pc-close').addEventListener('click', closeCode);
 $('verify-form').addEventListener('submit', verifyCode);
 $('offer-list').addEventListener('click', e => { const b = e.target.closest('[data-accept]'); if (b) acceptOffer(b); });
-$('cred-list').addEventListener('click', e => { const b = e.target.closest('[data-present]'); if (b) present(b); });
+$('cred-list').addEventListener('click', e => {
+  const b = e.target.closest('[data-present]'), f = e.target.closest('[data-fix]');
+  if (b) present(b);
+  if (f) openFix(f.dataset.fix).catch(x => toast(errorText(x), 'var(--red)'));
+});
+$('fix-form').addEventListener('submit', submitFix);
+$('fix-form').addEventListener('input', e => {
+  if (fixing && e.target.name !== 'note') e.target.classList.toggle('changed', e.target.value.trim() !== (fixing[e.target.name] || ''));
+});
+$('fix-close').addEventListener('click', closeFix);
 if (window.ethereum && window.ethereum.on) {
   window.ethereum.on('accountsChanged', ([a]) => { if (session && (!a || a.toLowerCase() !== session.holder_id)) closeWallet(); });
 }
