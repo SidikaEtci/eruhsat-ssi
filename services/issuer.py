@@ -122,11 +122,14 @@ class LicenseIssuer:
         reason: str,
         authority_ids=(1, 2, 3, 4, 5),
         uid: str | None = None,
+        reason_type: str = "YANLIS_KAYIT",
     ) -> dict:
         """Yeni belgeyi IPFS'e yükler, 3/5 yetkili onayıyla zincir kaydını günceller,
         eski CID'i siler. Blok hash'i değişmez.
         TPCH defterinde uid (işlemi yapan kullanıcı) kaydın politikasını da sağlamalıdır;
-        sağlamıyorsa kurumlara gidilmeden PolicyDenied fırlatılır."""
+        sağlamıyorsa kurumlara gidilmeden PolicyDenied fırlatılır. Yeni belgenin özetini gerekçe
+        türüne uygun kurum imzalar (YANLIS_KAYIT: belediye, UNUTULMA: KVK). Prototipte bu servis
+        belgeyi yükleyen kurumun yerine geçer ve imzayı redactable/kaynak.py atar."""
         from redactable import backend
 
         info = self.get_license(license_id)
@@ -141,8 +144,10 @@ class LicenseIssuer:
             if backend.is_tpch(chain):
                 if not uid:
                     raise ValueError("TPCH defterinde düzeltmeyi yapan kullanıcı (uid) gerekli")
+                source = chain.sign_source(license_id, new_cid, new_doc_hash, reason_type)
                 out = chain.redact_license_record(
-                    license_id, new_cid, new_doc_hash, reason, backend.wallet(uid), authority_ids
+                    license_id, new_cid, new_doc_hash, reason, backend.wallet(uid), authority_ids,
+                    reason_type=reason_type, source=source,
                 )
             else:
                 out = chain.redact_license_record(

@@ -3,13 +3,15 @@ TPCH.AAuthSetup (FAME msk/mpk), kullanıcı kaydı (σ_uid doğrulanır) ve TPCH
 AA tek başına redaction yapamaz: h1 için yine 3/5 trapdoor otoritesi gerekir (makale Teorem 5, Durum 3)."""
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
 try:
-    from . import abe, tpch
+    from . import abe, kaynak, tpch
 except ImportError:
     import abe
+    import kaynak
     import tpch
 
 AA_PORT = 9100
@@ -24,8 +26,19 @@ ROSTER = {
     "ayse.yilmaz": ["BELEDIYE", "DUZELTME_YETKILISI"],  # belediye düzeltme memuru
     "mehmet.kaya": ["BELEDIYE"],                          # belediye personeli, düzeltme yetkisi yok
     "zeynep.demir": ["KVK"],                              # KVK Kurulu (unutulma hakkı)
+    "ali.sahip": ["VATANDAS"],                            # ruhsat sahibi; SAHIP_<ruhsatNo> belediye belgesiyle eklenir
 }
 DEFAULT_POLICY = "(BELEDIYE and DUZELTME_YETKILISI) or KVK"
+
+
+def owner_attr(license_id: str) -> str:
+    """Ruhsat sahibinin özniteliği: SAHIP_<ruhsatNo> (abe.py yalnızca harf, rakam ve _ kabul eder)."""
+    return "SAHIP_" + re.sub(r"[^A-Za-z0-9]", "_", license_id).upper()
+
+
+def policy_for(license_id: str) -> str:
+    """Kayda özel politika: ruhsatın sahibi, KVK ya da belediye düzeltme yetkilisi."""
+    return f"{owner_attr(license_id)} or {DEFAULT_POLICY}"
 
 
 def keygen_msg(uid: str) -> str:
@@ -33,9 +46,10 @@ def keygen_msg(uid: str) -> str:
 
 
 class AttributeAuthority:
-    def __init__(self, data_dir: Path = None, roster=None):
+    def __init__(self, data_dir: Path = None, roster=None, org_dir: Path = None):
         self.dir = Path(data_dir) if data_dir else None
-        self.roster = roster if roster is not None else ROSTER
+        self.org_dir = org_dir  # kaynak kurum anahtarları (None: data/orgs)
+        self.roster = {u: list(a) for u, a in (roster if roster is not None else ROSTER).items()}
         self.users = {}  # uid -> pk_uid (açık kullanıcı dizini)
         self.lock = threading.Lock()
         if self.dir and (self.dir / "msk.json").exists():
@@ -43,6 +57,10 @@ class AttributeAuthority:
             self.msk = abe.msk_from_dict(json.loads((self.dir / "msk.json").read_text()))
             if (self.dir / "users.json").exists():
                 self.users = {u: int(pk, 16) for u, pk in json.loads((self.dir / "users.json").read_text()).items()}
+            if (self.dir / "owners.json").exists():
+                for uid, attrs in json.loads((self.dir / "owners.json").read_text()).items():
+                    self.roster.setdefault(uid, [])
+                    self.roster[uid] += [a for a in attrs if a not in self.roster[uid]]
         else:
             self.mpk, self.msk = abe.setup()  # TPCH.AAuthSetup
             self._save_keys()
@@ -72,6 +90,25 @@ class AttributeAuthority:
                 raise PermissionError(f"{uid} başka bir anahtarla kayıtlı")
             self.users[uid] = pk_uid
             self._save_users()
+        return list(self.roster[uid])
+
+    def grant_owner(self, cert: dict) -> list:
+        """Belediyenin imzaladığı sahiplik belgesiyle (kaynak.owner_cert) SAHIP_<ruhsatNo> özniteliği verir.
+        Kullanıcı yeni özniteliği kullanmak için anahtarını yeniden ister (ukeygen)."""
+        uid, lid = cert.get("uid", ""), cert.get("license_id", "")
+        if uid not in self.roster:
+            raise PermissionError(f"Tanınmayan kullanıcı: {uid}")
+        if not lid or not kaynak.verify_owner_cert(cert, self.org_dir):
+            raise PermissionError("Sahiplik belgesi belediye tarafından imzalanmamış")
+        attr = owner_attr(lid)
+        with self.lock:
+            if attr not in self.roster[uid]:
+                self.roster[uid].append(attr)
+            if self.dir:
+                f = self.dir / "owners.json"
+                owners = json.loads(f.read_text()) if f.exists() else {}
+                owners[uid] = sorted(set(owners.get(uid, [])) | {attr})
+                f.write_text(json.dumps(owners, indent=2))
         return list(self.roster[uid])
 
     def ukeygen(self, uid: str, sig: dict):
@@ -179,6 +216,20 @@ if FastAPI:
             raise HTTPException(403, str(e))
         except Exception as e:
             raise HTTPException(502, f"Besu: {e}")
+
+    class OwnerReq(BaseModel):
+        license_id: str
+        uid: str
+        R: str
+        s: str
+
+    @app.post("/owner")
+    def owner(q: OwnerReq):
+        """Belediye: "uid bu ruhsatın sahibidir" (imzalı). Prototipte e-Devlet doğrulamasının yerine."""
+        try:
+            return {"uid": q.uid, "attrs": _get().grant_owner(q.model_dump())}
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
 
     @app.post("/keygen")
     def keygen(q: KeyReq):

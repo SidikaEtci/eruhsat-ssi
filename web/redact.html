@@ -294,6 +294,13 @@
                 <input type="file" id="pdfFile" accept=".pdf" required>
             </div>
             <div class="field">
+                <label class="lbl" for="reasonType">Gerekçe türü</label>
+                <select id="reasonType">
+                    <option value="YANLIS_KAYIT">Yanlış kayıt düzeltme (yeni belgeyi belediye imzalar)</option>
+                    <option value="UNUTULMA">Unutulma hakkı (anonim belgeyi KVK imzalar)</option>
+                </select>
+            </div>
+            <div class="field">
                 <label class="lbl" for="reason">Düzeltme gerekçesi</label>
                 <textarea id="reason" rows="3" placeholder="Ör. Ruhsattaki adres hatalı girilmiş, tapu kaydına göre düzeltildi."></textarea>
                 <div class="chips">
@@ -499,7 +506,7 @@ async function loadCurrent(licenseId) {
     const T = B.tpch;
     const history = B.redactions.length
         ? `<table><tr><th>Zaman</th><th>Gerekçe</th>${T ? '<th>Düzelten</th>' : ''}<th>Onaylayan kurumlar</th></tr>${B.redactions.map(r => `
-            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}</td>${T ? `<td class="mono">${esc(r.modifier || '—')}</td>` : ''}<td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
+            <tr><td>${esc(fmtTime(r.time))}</td><td>${esc(r.reason)}${r.source ? `<br><span class="hint">${esc(r.reason_type)} · belge: ${esc(r.source.org)} (${esc(r.source.doc_type)})</span>` : ''}</td>${T ? `<td class="mono">${esc(r.modifier || '—')}</td>` : ''}<td>${r.approved_by.map(i => esc(authName(i))).join('<br>')}</td></tr>`).join('')}</table>`
         : '<p class="hint">Bu kayıt henüz hiç düzeltilmedi.</p>';
     const tpchRows = T ? `
             <div class="k">Erişim politikası</div><div class="mono">${esc(T.policy)}</div>
@@ -556,6 +563,7 @@ async function submitRedaction(e) {
     form.append('authority_ids', ids.join(','));
     form.append('pdf_file', file);
     if (useTpch) form.append('uid', selectedUid);
+    form.append('reason_type', document.getElementById('reasonType').value);
 
     const btn = document.getElementById('submitBtn');
     btn.disabled = true;

@@ -5,6 +5,9 @@ her yazmada iki chameleon hash'i ve kullanıcı imzasını kendisi doğrular:
   h1  — 5 kurumun DKG anahtarı (3/5 eşik)           → kurumların onayı
   h2  — kayda özel geçici anahtar, trapdoor CP-ABE'de → politikayı sağlayan kullanıcı
   σ   — kullanıcının Schnorr imzası, pk'si zincire AA tarafından yazılır → kim yaptı
+Redaction'da ayrıca:
+  kaynak imzası — yeni belgeyi düzenlemeye yetkili kurum (kaynak.py) → uyduruk belge giremez
+  onay imzaları — pay veren en az 3 kurum (gerekçe, tür ve kaynak bu imzalara bağlı)
 CP-ABE şifreli metni RecordAppended olayında durur; sözleşmede yalnızca SHA-256 özeti tutulur.
 
 Kurulum (DKG ve AA hazır olduktan sonra):  python besu_tpch.py deploy
@@ -20,20 +23,26 @@ from types import SimpleNamespace
 import requests
 
 try:
-    from . import abe, besu_rpc, tch, tpch
-    from .attr_authority import AA_PORT, DEFAULT_POLICY, TPCH_DEPLOY_FILE, aa_besu_account
+    from . import abe, besu_rpc, kanit, kaynak, tch, tpch
+    from .attr_authority import AA_PORT, TPCH_DEPLOY_FILE, aa_besu_account, policy_for
     from .besu_common import DATA, RPC_URL, _iso, b256, issuer_account
     from .chain import PK, RedactionDenied, threshold_collision  # noqa: F401 (RedactionDenied: çağıranlar için)
     from .chain_tpch import PolicyDenied, Wallet  # noqa: F401
+    from .consortium import N, port
+    from .kanit import schnorr_sign, schnorr_verify, sig_digest, tpch_msg  # noqa: F401 (dışa açık)
 except ImportError:
     import abe
     import besu_rpc
+    import kanit
+    import kaynak
     import tch
     import tpch
-    from attr_authority import AA_PORT, DEFAULT_POLICY, TPCH_DEPLOY_FILE, aa_besu_account
+    from attr_authority import AA_PORT, TPCH_DEPLOY_FILE, aa_besu_account, policy_for
     from besu_common import DATA, RPC_URL, _iso, b256, issuer_account
     from chain import PK, RedactionDenied, threshold_collision  # noqa: F401
     from chain_tpch import PolicyDenied, Wallet  # noqa: F401
+    from consortium import N, port
+    from kanit import schnorr_sign, schnorr_verify, sig_digest, tpch_msg  # noqa: F401
 
 G, P, Q = tch.G, tch.P, tch.Q
 DEPLOY_FILE = TPCH_DEPLOY_FILE
@@ -42,43 +51,13 @@ AA = f"http://127.0.0.1:{AA_PORT}"
 NAME = "TpchLedger"
 
 
-# ---------------------------------------------------------------- kodlamalar (sözleşmeyle aynı)
-def tpch_msg(chain_id, address, idx, version, license_id, cid, doc_hash, status, prev_link) -> str:
-    """TpchLedger.buildMessage. prev_link: önceki kaydın bağı (32 bayt) ya da None."""
-    def ns(s):
-        return f"{len(s.encode())}:{s},"
-    prev = prev_link.hex() if prev_link is not None else "0" * 64
-    return (f"E-Ruhsat|besu-tpch-v1|chain={chain_id}|ledger={address[2:].lower()}|idx={idx}|ver={version}|"
-            f"{ns(license_id)}{ns(cid)}{ns(doc_hash)}{ns(status)}|prev={prev}")
+REASON_NAMES = {v: k for k, v in kanit.REASON_TYPES.items()}
 
 
+# ---------------------------------------------------------------- kodlamalar (sözleşmeyle aynı: kanit.py)
 def link(t: dict, ct_digest: bytes) -> bytes:
     """Kaydın değişmez kimliği (tpch.link_hash'in zincir karşılığı)."""
     return hashlib.sha256(t["h1"] + t["h2"] + t["pk_etd"] + ct_digest).digest()
-
-
-def sig_digest(m: str, ct_digest: bytes, t: dict, uid: str) -> bytes:
-    a = hashlib.sha256(t["h1"] + t["r1"] + t["s1"]).digest()
-    b = hashlib.sha256(t["h2"] + t["r2"] + t["s2"] + t["pk_etd"]).digest()
-    return hashlib.sha256(b"E-Ruhsat|tpch-sig|" + hashlib.sha256(m.encode()).digest()
-                          + ct_digest + a + b + uid.encode()).digest()
-
-
-def _challenge(R: int, pk: int, digest: bytes) -> int:
-    return int.from_bytes(hashlib.sha256(b256(R) + b256(pk) + digest).digest(), "big") % Q
-
-
-def schnorr_sign(user: tpch.UserKey, digest: bytes) -> tuple[bytes, bytes]:
-    k = 1 + secrets.randbelow(Q - 1)
-    R = pow(G, k, P)
-    return b256(R), b256((k + _challenge(R, user.pk, digest) * user.sk) % Q)
-
-
-def schnorr_verify(pk: int, digest: bytes, R_b: bytes, s_b: bytes) -> bool:
-    R, s = int.from_bytes(R_b, "big"), int.from_bytes(s_b, "big")
-    if not (1 < R < P and s < Q):
-        return False
-    return pow(G, s, P) == R * pow(pk, _challenge(R, pk, digest), P) % P
 
 
 def _t_tuple(t):
@@ -86,13 +65,29 @@ def _t_tuple(t):
 
 
 # ---------------------------------------------------------------- kurulum
-def deploy(rpc_url=RPC_URL) -> dict:
+def authority_keys() -> list[int]:
+    """Kurumların onay imzası açık anahtarları (çalışan kurum servislerinden, sırayla 1..N)."""
+    keys = []
+    for i in range(1, N + 1):
+        try:
+            keys.append(int(requests.get(f"http://127.0.0.1:{port(i)}/signkey", timeout=5).json()["pk"], 16))
+        except (requests.RequestException, KeyError, ValueError) as e:
+            raise RuntimeError(f"Kurum {i} onay anahtarı alınamadı (run_authorities.sh çalışıyor mu?): {e}") from e
+    return keys
+
+
+def deploy(rpc_url=RPC_URL, auth_keys=None) -> dict:
+    """TpchLedger'ı kurar; kaynak kurumları ve belge türü yetkilerini yazar."""
     rpc = besu_rpc.Rpc(rpc_url)
     chain_id, acct, aa = rpc.chain_id(), issuer_account(), aa_besu_account()
-    address, rc = besu_rpc.deploy(rpc, acct, chain_id, b256(PK.y), aa.address, name=NAME)
+    auth_keys = auth_keys or authority_keys()
+    address, rc = besu_rpc.deploy(rpc, acct, chain_id, b256(PK.y), aa.address,
+                                  [b256(k) for k in auth_keys], PK.t + 1, name=NAME)
+    kaynak.register_on_chain(besu_rpc.Contract(rpc, address, name=NAME), acct, chain_id)
     dep = {"address": address, "chain_id": chain_id, "issuer": acct.address, "attribute_authority": aa.address,
            "block": int(rc["blockNumber"], 16), "tx": rc["transactionHash"], "gas_used": int(rc["gasUsed"], 16),
-           "pk_digest": hashlib.sha256(b256(PK.y)).hexdigest(),
+           "pk_digest": hashlib.sha256(b256(PK.y)).hexdigest(), "need": PK.t + 1,
+           "orgs": {org: list(types) for org, types in kanit.DOC_TYPES.items()},
            "deployed_at": datetime.now().isoformat(timespec="seconds")}
     DATA.mkdir(parents=True, exist_ok=True)
     DEPLOY_FILE.write_text(json.dumps(dep, indent=2))
@@ -135,9 +130,9 @@ class BesuTpchChain:
 
     # ------------------------------------------------------------ okuma
     def _meta(self, idx) -> dict:
-        lid, cid, doc, status, editor, ctd, created, ver = self.c.call("getRecord", idx)
+        lid, cid, doc, status, editor, ctd, created, ver, ctx = self.c.call("getRecord", idx)
         return {"license_id": lid, "ipfs_cid": cid, "document_hash": doc, "status": status,
-                "editor": editor, "ct_digest": ctd, "created": created, "version": ver}
+                "editor": editor, "ct_digest": ctd, "created": created, "version": ver, "ctx": ctx}
 
     def _hashes(self, idx) -> dict:
         return dict(zip(("h1", "r1", "s1", "h2", "r2", "s2", "pk_etd"), self.c.call("getHashes", idx)))
@@ -185,6 +180,8 @@ class BesuTpchChain:
             out.setdefault(int(ev["idx"]), []).append({
                 "time": _iso(ts[ev["_block"]]), "reason": reasons.get(rd, "(gerekçe metni zincir dışında)"),
                 "reason_digest": rd, "modifier": ev["editor"], "approved_by": list(ev["approvedBy"]),
+                "reason_type": REASON_NAMES.get(ev["reasonType"], str(ev["reasonType"])),
+                "source": {"org": ev["sourceOrg"], "doc_type": ev["docType"]},
                 "version": ev["version"], "old_digest": ev["oldMsgDigest"].hex(),
                 "besu_tx": ev["_tx"], "besu_block": ev["_block"]})
         return out
@@ -225,7 +222,7 @@ class BesuTpchChain:
             pk_uid = self.c.call("userKey", meta["editor"])
             R, s = self.c.call("getSig", i)
             if not pk_uid or not schnorr_verify(int.from_bytes(pk_uid, "big"),
-                                                sig_digest(m, meta["ct_digest"], t, meta["editor"]), R, s):
+                                                sig_digest(m, meta["ct_digest"], t, meta["editor"], meta["ctx"]), R, s):
                 return False, f"Kayıt {i}: {meta['editor']} imzası geçersiz"
             prev = link(t, meta["ct_digest"])
             if prev != self._link(i):
@@ -239,8 +236,10 @@ class BesuTpchChain:
             self._aa("POST", "/onchain/register", {"uid": uid})
 
     def add_license_record(self, license_id, ipfs_cid, document_hash, w: Wallet,
-                           policy=DEFAULT_POLICY, status="ACTIVE"):
-        """TPCH.Hash: h1 (DKG), h2 (yeni geçici anahtar), C = ABE.Enc(x_etd, politika), σ_uid."""
+                           policy=None, status="ACTIVE"):
+        """TPCH.Hash: h1 (DKG), h2 (yeni geçici anahtar), C = ABE.Enc(x_etd, politika), σ_uid.
+        Politika verilmezse kayda özeldir: ruhsat sahibi, KVK ya da belediye düzeltme yetkilisi."""
+        policy = policy or policy_for(license_id)
         self.ensure_user(w.user.uid)
         for _ in range(3):
             idx = self.c.call("count")
@@ -269,10 +268,21 @@ class BesuTpchChain:
                           "gas_used": int(rc["gasUsed"], 16)})
         return b
 
+    def sign_source(self, license_id, new_cid, new_doc_hash, reason_type="YANLIS_KAYIT", org=None, doc_type=None):
+        """Prototip: kaynak kurumun imza servisi yerine (kaynak.py). Gerçekte belgeyi kurum imzalar."""
+        d_org, d_type = kanit.DEFAULT_SOURCE[reason_type]
+        return kaynak.sign_source(org or d_org, doc_type or d_type, self.chain_id, self.dep["address"],
+                                  license_id, new_doc_hash, new_cid)
+
     def redact_license_record(self, license_id, new_cid, new_doc_hash, reason, w: Wallet,
-                              authority_ids=(1, 2, 3, 4, 5)):
+                              authority_ids=(1, 2, 3, 4, 5), reason_type="YANLIS_KAYIT", source=None):
         """Önce politika (kullanıcı C'yi kendi makinesinde çözebiliyor mu), sonra 3/5 kurum payı.
-        Hata: PolicyDenied | RedactionDenied(decisions)."""
+        source: yeni belgeyi düzenleyen kurumun imzası {"org", "doc_type", "R", "s"} (kaynak.sign_source).
+        Hata: PolicyDenied | RedactionDenied(decisions) | ValueError (eksik tür ya da kaynak)."""
+        if reason_type not in kanit.REASON_TYPES:
+            raise ValueError(f"Gerekçe türü YANLIS_KAYIT ya da UNUTULMA olmalı (gelen: {reason_type})")
+        if not source:
+            raise ValueError("Yeni belge için kaynak kurum imzası gerekli (kaynak.sign_source)")
         idx = self.find(license_id)
         if idx is None:
             raise KeyError(f"Zincirde kayıt yok: {license_id}")
@@ -290,31 +300,41 @@ class BesuTpchChain:
             raise RuntimeError("Zincir dışı mesaj kodlaması sözleşmeyle uyuşmuyor")
         m_new = self.message(idx, meta, prev, version=meta["version"] + 1,
                              ipfs_cid=new_cid, document_hash=new_doc_hash)
+        uid, rt = w.user.uid, kanit.REASON_TYPES[reason_type]
+        reason_digest = kanit.reason_digest(reason)
+        sd = kanit.source_digest(self.chain_id, self.dep["address"], license_id, source["doc_type"],
+                                 new_doc_hash, new_cid)
+        ctx = kanit.ctx_digest(reason_digest, rt, sd, source["org"])
+        self.ensure_user(uid)  # kurumlar talep edenin imzasını zincirdeki anahtarla doğrular
+        extra = {"reason_type": reason_type, "uid": uid, "source": source, "new_cid": new_cid,
+                 "new_doc_hash": new_doc_hash,
+                 "uid_sig": kanit.sig_hex(schnorr_sign(w.user, kanit.request_digest(m_new, ctx, uid)))}
         hx = lambda k: "0x" + t[k].hex()  # noqa: E731
-        r1, s1, approved, decisions = threshold_collision(
+        r1, s1, approved, decisions, approvals = threshold_collision(
             hx("h1"), hx("r1"), hx("s1"), m_old, m_new, reason, list(authority_ids), strict=False,
-            ledger={"address": self.dep["address"], "idx": idx})
+            ledger={"address": self.dep["address"], "idx": idx}, extra=extra)
         r2, s2 = tpch._etd_adapt(x_etd, int.from_bytes(t["h2"], "big"), m_new)
         del x_etd
         t_new = {**t, "r1": b256(r1), "s1": b256(s1), "r2": b256(r2), "s2": b256(s2)}
-        R, s = schnorr_sign(w.user, sig_digest(m_new, meta["ct_digest"], t_new, w.user.uid))
+        R, s = schnorr_sign(w.user, sig_digest(m_new, meta["ct_digest"], t_new, uid, ctx))
 
-        reason_digest = hashlib.sha256(reason.encode()).digest()
         reasons = self._reasons()
         reasons["0x" + reason_digest.hex()] = reason
         DATA.mkdir(parents=True, exist_ok=True)
         REASONS_FILE.write_text(json.dumps(reasons, indent=2, ensure_ascii=False))
 
-        self.ensure_user(w.user.uid)
         q = (new_cid, new_doc_hash, t_new["r1"], t_new["s1"], t_new["r2"], t_new["s2"],
-             w.user.uid, (R, s), reason_digest, approved)
+             uid, (R, s), reason_digest, rt,
+             (source["doc_type"], source["org"], kanit.sig_bytes(source)),
+             [(int(a["id"]), kanit.sig_bytes(a)) for a in approvals])
         rc = self.c.transact(self.account, self.chain_id, "redact", idx, q)
         assert self._link(idx) == link(t, meta["ct_digest"]) and self.c.call("verifyRecord", idx)
         valid, valid_msg = self.verify_chain()
         return {"hash": "0x" + self._link(idx).hex(), "block_number": idx,
                 "old_cid": meta["ipfs_cid"], "new_cid": new_cid,
                 "old_document_hash": meta["document_hash"], "new_document_hash": new_doc_hash,
-                "approved_by": approved, "decisions": decisions, "modifier": w.user.uid,
+                "approved_by": approved, "decisions": decisions, "modifier": uid,
+                "reason_type": reason_type, "source": {"org": source["org"], "doc_type": source["doc_type"]},
                 "chain_valid": valid, "chain_message": valid_msg,
                 "besu": {"contract": self.dep["address"], "tx": rc["transactionHash"],
                          "block": int(rc["blockNumber"], 16), "gas_used": int(rc["gasUsed"], 16),

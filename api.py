@@ -388,6 +388,7 @@ def redact_document_endpoint(
     authority_ids: str = Form("1,2,3,4,5"),
     pdf_file: UploadFile = File(...),
     uid: str = Form(""),  # TPCH: düzeltmeyi yapan kullanıcı (boşsa oturum kullanıcısının karşılığı)
+    reason_type: str = Form("YANLIS_KAYIT"),  # TPCH: YANLIS_KAYIT | UNUTULMA
 ):
     """Belgeyi 3/5 yetkili onayıyla değiştirir; blok hash'i aynı kalır.
     TPCH defterinde ayrıca uid'nin öznitelikleri kaydın politikasını sağlamalıdır."""
@@ -421,7 +422,8 @@ def redact_document_endpoint(
         shutil.copyfileobj(pdf_file.file, file)
     from redactable.chain_tpch import PolicyDenied
     try:
-        result = issuer.redact_document(license_id, str(new_pdf), reason, ids, uid=uid or None)
+        result = issuer.redact_document(license_id, str(new_pdf), reason, ids, uid=uid or None,
+                                        reason_type=reason_type)
     except PolicyDenied as exc:
         # Kullanıcı kaydın şifreli trapdoor'unu çözemedi: kurumlara hiç gidilmedi
         raise HTTPException(status_code=403, detail={

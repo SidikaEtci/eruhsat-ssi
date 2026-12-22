@@ -57,15 +57,17 @@ def _start_k_dkg(req):
     return tch.PublicKey.from_dict(json.loads(votes.most_common(1)[0][0]))
 
 
-def threshold_collision(h, r, s, m_old, m_new, reason, authority_ids, strict=False, ledger=None):
+def threshold_collision(h, r, s, m_old, m_new, reason, authority_ids, strict=False, ledger=None, extra=None):
     """(h, r, s) açılımlı m_old için m_new'e çakışma: taze k-DKG + yetkililerden kısmi paylar.
     Defterden bağımsız (dosya ya da Besu). ledger verilirse yetkililer kaydı kendi
-    Besu düğümlerinden okuyup m_old ve h'yi karşılaştırır.
-    Döner: (r', s', onaylayanlar, kararlar). strict=False'ta eşik yoksa RedactionDenied."""
+    Besu düğümlerinden okur ve kurallarını uygular; extra bu kurallar için gereken alanlardır
+    (reason_type, uid, uid_sig, source, new_cid, new_doc_hash).
+    Döner: (r', s', onaylayanlar, kararlar, onay imzaları). strict=False'ta eşik yoksa RedactionDenied.
+    Onay imzaları yalnızca Besu defterinde gelir: [{"id", "R", "s"}]."""
     hsh = int(h, 16)
     need = PK.t + 1
     req = {"session": secrets.token_hex(16), "m": m_old, "m_new": m_new,
-           "h": h, "r": r, "s": s, "reason": reason, "ledger": ledger}
+           "h": h, "r": r, "s": s, "reason": reason, "ledger": ledger, **(extra or {})}
     kpub = _start_k_dkg(req)  # bu istek için taze, tek kullanımlık k
     shares, decisions = [], []
     for i in authority_ids:
@@ -96,7 +98,8 @@ def threshold_collision(h, r, s, m_old, m_new, reason, authority_ids, strict=Fal
     if not strict and len(shares) < need:
         raise RedactionDenied(f"Yetersiz onay ({len(shares)}/{need}): değişiklik yapılmadı", decisions)
     r_new, s_new = tch.combine(PK, kpub, shares, hsh, m_new)
-    return r_new, s_new, [int(sh["i"]) for sh in shares], decisions
+    approvals = [sh["approval"] for sh in shares if sh.get("approval")]
+    return r_new, s_new, [int(sh["i"]) for sh in shares], decisions, approvals
 
 
 class RedactableChain:
@@ -135,7 +138,7 @@ class RedactableChain:
         b = self.blocks[idx]
         m_old = msg(b)
         m_new = msg({**b, "data": new_data})
-        r_new, s_new, approved, decisions = threshold_collision(
+        r_new, s_new, approved, decisions, _ = threshold_collision(
             b["hash"], b["r"], b["s"], m_old, m_new, reason, authority_ids, strict)
         b["data"], b["r"], b["s"] = new_data, hex(r_new), hex(s_new)
         b["redactions"].append({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "reason": reason,
