@@ -20,6 +20,14 @@ def holder_did(address: str) -> str:
     return f"did:pkh:eip155:1:{address.lower()}"
 
 
+# Belgenin türü ruhsatın imzalı "type" alanından okunur: sonradan değiştirilirse belediye imzası bozulur
+DOCUMENT_TYPES = {"LicenseCredential": "İş Yeri Ruhsatı"}
+
+
+def document_type(credential: dict) -> str | None:
+    return next((DOCUMENT_TYPES[t] for t in credential.get("type", []) if t in DOCUMENT_TYPES), None)
+
+
 class VerifiableCredentialManager:
     """Creates and verifies W3C Verifiable Credentials for the municipality."""
 

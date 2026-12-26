@@ -18,7 +18,7 @@ from eth_utils import is_address, is_checksum_address, to_checksum_address
 
 import config
 from utils import wallet_storage as storage
-from utils.verifiable_credentials import VerifiableCredentialManager, holder_did
+from utils.verifiable_credentials import VerifiableCredentialManager, document_type, holder_did
 
 CHALLENGE_TTL = CODE_TTL = 300
 SESSION_TTL = 3600
@@ -250,7 +250,8 @@ class WalletService:
     @staticmethod
     def _view(credential: dict) -> dict:
         s = credential.get("credentialSubject", {})
-        return {"license_id": s.get("licenseId"), "license_type": s.get("licenseType"),
+        return {"document_type": document_type(credential),
+                "license_id": s.get("licenseId"), "license_type": s.get("licenseType"),
                 "business_name": s.get("businessName"), "address": s.get("address"),
                 "city": s.get("city"), "region": s.get("region"),
                 "valid_from": s.get("validFrom"), "valid_until": s.get("validUntil"),

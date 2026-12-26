@@ -102,6 +102,7 @@
   }
   .cred-icon { width: 38px; height: 38px; background: #1c2a1c; border: 1px solid #2a4a2a; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 17px; flex-shrink: 0; }
   .cred-info { flex: 1; min-width: 0; }
+  .cred-type { color: var(--accent2); font-size: 16px; font-weight: 600; margin-bottom: 3px; }
   .cred-title { font-weight: 600; font-size: 14px; margin-bottom: 3px; }
   .cred-meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
   .cred-actions { display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
@@ -156,6 +157,7 @@
   .verify-result.ok  { background: #1a4731; border: 1px solid var(--green); }
   .verify-result.err { background: #4a1a1a; border: 1px solid var(--red); }
   .verify-result .vr-title { font-weight: 600; margin-bottom: 8px; font-size: 14px; }
+  .verify-result .vr-type { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
   .verify-result .vr-row { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: 2px 0; }
 
   /* ── Steps ── */
@@ -273,6 +275,12 @@ let credentials = [];
 let fixing = null;  // düzeltme formu açık olan ruhsat
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Formdaki faaliyet türlerinin Türkçesi (kayıtta İngilizce tutulur)
+const ACTIVITIES = {
+  'Restaurant Operating License': 'Restoran', 'Cafe Operating License': 'Kafe',
+  'Food Business License': 'Gıda işletmesi', 'Business Opening License': 'Genel iş yeri',
+};
+const activity = v => ACTIVITIES[v] || v;
 const day = v => v ? new Date(v).toLocaleDateString('tr-TR') : '—';
 
 function toast(msg, color = 'var(--text)') {
@@ -356,6 +364,7 @@ async function loadWallet() {
   $('offer-list').innerHTML = w.offers.map(o => `
     <div class="offer-card">
       <div class="cred-info">
+        <div class="cred-type">${esc(o.document_type)}</div>
         <div class="cred-title">${esc(o.business_name)} <span class="badge badge-yellow">${o.update ? 'Düzeltilmiş ruhsat' : 'Yeni ruhsat'}</span></div>
         <div class="cred-meta">${esc(o.license_id)} · ${esc(o.address)}</div>
         <div class="cred-meta">Gönderen: ${esc(o.authority)}</div>
@@ -365,8 +374,9 @@ async function loadWallet() {
   $('cred-list').innerHTML = w.credentials.length ? w.credentials.map(c => `
     <div class="cred-card">
       <div class="cred-info">
+        <div class="cred-type">${esc(c.document_type)}</div>
         <div class="cred-title">${esc(c.business_name)} <span class="badge ${c.valid ? 'badge-green' : 'badge-red'}">${c.valid ? 'Geçerli' : 'Geçersiz'}</span></div>
-        <div class="cred-meta">${esc(c.license_id)} · ${esc(c.license_type)}</div>
+        <div class="cred-meta">${esc(c.license_id)} · Faaliyet: ${esc(activity(c.license_type))}</div>
         <div class="cred-meta">${esc(c.address)}, ${esc(c.region)} / ${esc(c.city)}</div>
         <div class="cred-meta">Son geçerlilik: ${esc(day(c.valid_until))}</div>
         ${c.valid ? '' : `<div style="color:var(--red);font-size:13px;margin-top:6px">${esc(c.message)}</div>`}
@@ -488,8 +498,10 @@ async function verifyCode(e) {
     const L = r.license || {};
     el.className = 'verify-result ' + (r.valid ? 'ok' : 'err');
     el.innerHTML = `<div class="vr-title" style="color:var(${r.valid ? '--green' : '--red'})">${r.valid ? 'Geçerli' : 'Geçersiz'}: ${esc(r.message)}</div>` + (r.valid ? `
+      <div class="vr-type">${esc(L.document_type)}</div>
       <div class="vr-row">Ruhsat: ${esc(L.license_id)}</div>
-      <div class="vr-row">İşletme: ${esc(L.business_name)} (${esc(L.license_type)})</div>
+      <div class="vr-row">İşletme: ${esc(L.business_name)}</div>
+      <div class="vr-row">Faaliyet: ${esc(activity(L.license_type))}</div>
       <div class="vr-row">Adres: ${esc(L.address)}, ${esc(L.region)} / ${esc(L.city)}</div>
       <div class="vr-row">Geçerlilik: ${esc(day(L.valid_from))} – ${esc(day(L.valid_until))}</div>
       <div class="vr-row">Veren: ${esc(L.authority)}</div>` : '');

@@ -78,9 +78,11 @@ def test_ruhsat_cuzdana_gider_ve_zabita_dogrular(env, ali):
     assert env.granted == [(LID, ali.address.lower())]  # redaction hakkı
     w = ali.wallet()
     assert not w["offers"] and w["credentials"][0]["valid"]
+    assert w["credentials"][0]["document_type"] == "İş Yeri Ruhsatı"
     code = ali.code()
     r = check(env, code.lower())
     assert r["valid"] and r["license"]["business_name"] == "Ali Cafe"
+    assert r["license"]["document_type"] == "İş Yeri Ruhsatı"
     assert check(env, code)["reason"] == "code_invalid"  # tek kullanımlık
 
 
@@ -199,6 +201,15 @@ def test_aski_yeniden_acma_ve_kapanis(env, ali):
     assert ali.wallet()["credentials"][0]["message"] == "Bu ruhsat kapandı."
     assert status(env, "ACTIVE").status_code == 400  # kapanış geri alınamaz
     assert len(env.ledger.recs) == 4  # her değişiklik yeni kayıt
+
+
+# ── Belge türü ───────────────────────────────────────────────────────────────
+def test_belge_turu_teklifte_gorunur_ve_degistirilemez(env, ali):
+    issue(env, ali.address, lid="2026-KON-002")
+    assert ali.wallet()["offers"][0]["document_type"] == "İş Yeri Ruhsatı"
+    f = env.dir / "wallets" / f"{ali.address.lower()}.json"
+    f.write_text(f.read_text().replace('"LicenseCredential"', '"BaskaBelge"'))
+    assert ali.wallet()["credentials"][0]["reason"] == "issuer_signature"
 
 
 # ── Sahte ruhsat ─────────────────────────────────────────────────────────────
